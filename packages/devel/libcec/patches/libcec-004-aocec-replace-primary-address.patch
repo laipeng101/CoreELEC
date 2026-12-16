@@ -16,7 +16,7 @@ investigating pannal/CoreELEC#103; device wake behavior remains to be verified.
 ---
 --- a/src/libcec/adapter/AOCEC/AOCECAdapterCommunication.cpp
 +++ b/src/libcec/adapter/AOCEC/AOCECAdapterCommunication.cpp
-@@ -224,11 +224,35 @@
+@@ -220,11 +220,35 @@
    if (!IsOpen())
      return false;
  

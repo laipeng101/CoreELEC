@@ -27,7 +27,7 @@ Applies on top of libcec-001-fix-active-source-on-routing-change.patch.
 diff --git a/src/libcec/devices/CECBusDevice.cpp b/src/libcec/devices/CECBusDevice.cpp
 --- a/src/libcec/devices/CECBusDevice.cpp
 +++ b/src/libcec/devices/CECBusDevice.cpp
-@@ -1236,8 +1236,16 @@
+@@ -1272,8 +1272,16 @@
    CCECBusDevice* newRoute = m_processor->GetDeviceByPhysicalAddress(iRoute, true);
    if (newRoute && newRoute->IsHandledByLibCEC() && (!ActiveSourceSent() || !newRoute->IsActiveSource()))
    {

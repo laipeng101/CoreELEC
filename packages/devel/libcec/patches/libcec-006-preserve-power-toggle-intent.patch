@@ -249,7 +249,7 @@ No startup grace period, new worker or public adapter ABI change.
 
 --- a/src/libcec/implementations/CECCommandHandler.cpp
 +++ b/src/libcec/implementations/CECCommandHandler.cpp
-@@ -791,10 +791,13 @@
+@@ -799,10 +799,13 @@
    }
  
    CECClientPtr client = device->GetClient();
@@ -267,7 +267,7 @@ No startup grace period, new worker or public adapter ABI change.
  
    if (bPowerToggle || key == CEC_USER_CONTROL_CODE_POWER_ON_FUNCTION)
    {
-@@ -827,7 +830,7 @@
+@@ -835,7 +838,7 @@
  
    CECClientPtr client = m_processor->GetClient(command.destination);
    if (client)

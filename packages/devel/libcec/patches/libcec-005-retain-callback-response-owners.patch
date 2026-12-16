@@ -104,7 +104,7 @@ transport alive until completed retirement; preserve close/reopen behavior.
      /*!
       * @brief Set the registered state of this client.
       * @param bSetTo The new value.
-@@ -518,7 +524,7 @@
+@@ -518,6 +524,6 @@
      int64_t                                  m_iLastKeypressTime;                 /**< the timestamp of the last key press forwarded to the client */
      int64_t                                  m_iLastKeyreleaseTime;               /**< the timestamp of the last key release forwarded to the client, reset on each forwarded press, or 0 if none was forwarded since */
      cec_keypress                             m_lastKeypress;                      /**< the last key press forwarded to the client */
@@ -112,7 +112,6 @@ transport alive until completed retirement; preserve close/reopen behavior.
 +    SyncedBuffer<std::shared_ptr<CCallbackWrap>> m_callbackCalls;
    };
  }
- 
 
 --- a/src/libcec/CECClient.cpp
 +++ b/src/libcec/CECClient.cpp

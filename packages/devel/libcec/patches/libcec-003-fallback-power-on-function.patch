@@ -2,7 +2,7 @@ diff --git a/src/libcec/implementations/CECCommandHandler.cpp b/src/libcec/imple
 index 2d92622..4ad2dc7 100644
 --- a/src/libcec/implementations/CECCommandHandler.cpp
 +++ b/src/libcec/implementations/CECCommandHandler.cpp
-@@ -907,7 +907,16 @@ bool CCECCommandHandler::TransmitSetStreamPath(const cec_logical_address iIniti
+@@ -943,7 +943,16 @@ bool CCECCommandHandler::TransmitSetStreamPath(const cec_logical_address iIniti
  bool CCECCommandHandler::PowerOn(const cec_logical_address iInitiator, const cec_logical_address iDestination)
  {
    if (iDestination == CECDEVICE_TV)

@@ -22,7 +22,7 @@ diff --git a/src/libcec/CECClient.cpp b/src/libcec/CECClient.cpp
 index 989528d9..01c602b0 100644
 --- a/src/libcec/CECClient.cpp
 +++ b/src/libcec/CECClient.cpp
-@@ -341,8 +341,9 @@ bool CCECClient::SetPhysicalAddress(const libcec_configuration &configuration)
+@@ -384,8 +384,9 @@ bool CCECClient::SetPhysicalAddress(const libcec_configuration &configuration)
      return true;
    }
  
@@ -34,7 +34,7 @@ index 989528d9..01c602b0 100644
      ResetPhysicalAddress();
    }
    return false;
-@@ -638,7 +639,7 @@ bool CCECClient::SendSetActiveSource(const cec_device_type type /* = CEC_DEVICE_
+@@ -681,7 +682,7 @@ bool CCECClient::SendSetActiveSource(const cec_device_type type /* = CEC_DEVICE_
      // and activate it
      if (!m_processor->CECInitialised())
        device->MarkAsActiveSource();
@@ -47,7 +47,7 @@ diff --git a/src/libcec/CECProcessor.cpp b/src/libcec/CECProcessor.cpp
 index 8497384a..48a0c700 100644
 --- a/src/libcec/CECProcessor.cpp
 +++ b/src/libcec/CECProcessor.cpp
-@@ -591,6 +591,11 @@ uint16_t CCECProcessor::GetDetectedPhysicalAddress(void) const
+@@ -592,6 +592,11 @@ uint16_t CCECProcessor::GetDetectedPhysicalAddress(void) const
    return m_communication ? m_communication->GetPhysicalAddress() : CEC_INVALID_PHYSICAL_ADDRESS;
  }
  
@@ -75,7 +75,7 @@ diff --git a/src/libcec/implementations/CECCommandHandler.cpp b/src/libcec/imple
 index f7ce92c6..16661878 100644
 --- a/src/libcec/implementations/CECCommandHandler.cpp
 +++ b/src/libcec/implementations/CECCommandHandler.cpp
-@@ -1367,6 +1367,15 @@ bool CCECCommandHandler::ActivateSource(bool bTransmitDelayedCommandsOnly /* = f
+@@ -1387,6 +1387,15 @@ bool CCECCommandHandler::ActivateSource(bool bTransmitDelayedCommandsOnly /* = f
      // retry later
      if (bActiveSourceFailed || !bSourceSwitchAllowed)
      {

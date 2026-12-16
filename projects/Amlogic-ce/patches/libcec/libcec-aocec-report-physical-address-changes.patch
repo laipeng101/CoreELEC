@@ -16,7 +16,7 @@ diff --git a/src/libcec/adapter/AOCEC/AOCECAdapterCommunication.cpp b/src/libcec
 index 82bd06bf..d6e401e0 100644
 --- a/src/libcec/adapter/AOCEC/AOCECAdapterCommunication.cpp
 +++ b/src/libcec/adapter/AOCEC/AOCECAdapterCommunication.cpp
-@@ -253,10 +253,13 @@ void *CAOCECAdapterCommunication::Process(void)
+@@ -277,10 +277,13 @@ void *CAOCECAdapterCommunication::Process(void)
    fd_set rfds;
    cec_logical_address initiator, destination;
    struct timeval tv;
@@ -30,7 +30,7 @@ index 82bd06bf..d6e401e0 100644
    while (!IsStopped())
    {
      if (m_fd == INVALID_SOCKET_VALUE)
-@@ -272,6 +275,14 @@ void *CAOCECAdapterCommunication::Process(void)
+@@ -296,6 +299,14 @@ void *CAOCECAdapterCommunication::Process(void)
  
      if (select(m_fd + 1, &rfds, NULL, NULL, &tv) >= 0 )
      {

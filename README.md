@@ -26,18 +26,43 @@ The package and AOCEC physical address fixes come from
 Kodi keeps the existing held-key delay setting. The library is now linked
 directly via `libcec.so.8`. Do not mix Kodi and libCEC from different builds.
 
-[GitHub Actions](.github/workflows/p3i-cec.yml) tests the library, builds the
-cross-toolchain, runtime and Kodi, then checks the update tar on a hosted runner.
-The two update artifacts share one build of Kodi and libCEC. The
-**libCEC8-t5-update** variant keeps the T5 kernel. **libCEC8-vsdb-update**
-adds only the [upstream HDMI VSDB correction](https://github.com/pannal/linux-amlogic/commit/6e26178e55e887296d14a9150cfb8a29caa47872).
-Compare the source physical address from `edid-decode`, the address in
-`/sys/class/aocec/wake_config` and the CEC Report Physical Address frame.
-Check the enclosed SHA-256 before installing. **T5-arm-components** is for inspecting binaries
-only. The host tests simulate the bus. Confirm TV input switching, rapid presses,
-hold/release, power, standby and reconnect on the actual HDMI chain before
-relying on the image. Build caches are scoped to this T5 base. Invalidate
-downstream caches when changing the compiler, dependency ABI or source pins.
+[Run the workflow](https://github.com/laipeng101/CoreELEC/actions/workflows/p3i-cec.yml)
+on `p3i-t5-libcec8`. Pushes use `checks` and skip Markdown-only changes.
+
+| Profile | Result |
+| --- | --- |
+| `checks` | Workflow and script validation, host libCEC build and tests, HDMI address regression, T5 package plans and patch application |
+| `sources` | Also fetch the image plan through T5's package downloader, verify the T5 add-ons and Kodi DVD archives |
+| `cec` | Cross-build the ARM libCEC library and client with the T5 toolchain |
+| `kodi` | Build the ARM Kodi executable with libCEC and publish the components for inspection |
+| `t5` | Build an update with the original T5 kernel |
+| `vsdb` | Build an update with the [HDMI VSDB correction](https://github.com/pannal/linux-amlogic/commit/6e26178e55e887296d14a9150cfb8a29caa47872) |
+| `both` | Build Kodi once and use the same checkpoint for the two firmware variants |
+
+Use **P3i-T5-ng-arm-libCEC8-firmware-t5-…** or **…-firmware-vsdb-…**.
+Extract the artifact and verify the enclosed update tar with `sha256sum -c *.tar.sha256`.
+Only the firmware tar is an update. Component tarballs, inputs and intermediate
+build trees are for development. Download results within 14 days.
+
+[Source prefetch](tools/p3i-prefetch.sh) tries alternate HTTPS mirrors for
+unreachable archives only when the T5 recipe pins a SHA-256. The normal T5
+downloader still checks the source cache. A mirror must serve the exact bytes.
+
+The hosted runner uses Ubuntu 24.04 x86-64. Host C/C++ flags target a generic
+x86-64 CPU across runners. T5 still selects the target CPU and hard-float ABI.
+The SDK, LLVM, Rust/libdovi and Kodi stages pass verified build trees by artifact
+ID. Reuse requires the same branch, workflow and input fingerprint, with at
+least a day left on a five-day checkpoint. Compiler object caches are optional.
+Select `cold` for a clean rebuild without reading old checkpoints or compiler
+caches. Inspect the dependency plans and package logs on failure. Retry a
+transient error with **Re-run failed jobs** while upstream artifacts exist.
+After a source change, dispatch a new run so the workflow recalculates the keys.
+
+The host tests simulate CEC traffic. On the device compare the physical address
+in `edid-decode`, `/sys/class/aocec/wake_config` and the Report Physical Address
+frame. Check key presses, hold/release, input switching, standby, wake and
+reconnect on the actual HDMI chain. Keep the same port and Kodi settings for
+both tests.
 
 ### PROJECT, DEVICE and ARCH
 

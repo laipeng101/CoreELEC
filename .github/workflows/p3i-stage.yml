@@ -78,7 +78,14 @@ jobs:
         run: |
           tar --zstd -xf "$RUNNER_TEMP/checkpoint/tree.tar.zst"
           rm "$RUNNER_TEMP/checkpoint/tree.tar.zst"
-          bash tools/p3i-verify.sh compiler
+          case "$STAGE" in
+            cec|llvm) parent=sdk ;;
+            runtime) parent=llvm ;;
+            kodi) parent=runtime ;;
+            firmware) parent=kodi ;;
+            *) exit 2 ;;
+          esac
+          bash tools/p3i-verify.sh checkpoint "$parent"
       - name: Download validated sources
         if: "!steps.reuse.outputs.id"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -116,10 +123,11 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Package validated build state
+        shell: bash
         if: "!steps.reuse.outputs.id && inputs.stage != 'firmware' && inputs.stage != 'cec'"
         run: |
           bash tools/p3i-trim.sh
-          bash tools/p3i-verify.sh compiler
+          bash tools/p3i-verify.sh checkpoint "$STAGE"
           tar --exclude='*/.threads' --exclude='*/.ccache*' --exclude='*/.unpack' \
             -cf - build.CoreELEC-* | zstd -T2 -2 -o "$RUNNER_TEMP/tree.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

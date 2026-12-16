@@ -6,13 +6,20 @@ jq -r '.[] | (.name, .unpacks[]) | split(":")[0]' "$RUNNER_TEMP/plan.json" |
   sort -u > "$RUNNER_TEMP/packages"
 get_source() {
   local pkg=$1 log="$RUNNER_TEMP/downloads/$1.log"
+  case "$pkg" in
+    busybox|cairo|dbus|libdrm|libpciaccess|ntfs-3g_ntfsprogs|pixman|util-macros|wireguard-linux-compat|xkeyboard-config|xorgproto)
+      bash tools/p3i-mirror.sh "$pkg" > "$log.mirror" 2>&1 || { cat "$log.mirror"; return 1; }
+      grep '^Verified ' "$log.mirror" || cat "$log.mirror" ;;
+  esac
   if ! timeout 6m ./scripts/get "$pkg" > "$log" 2>&1; then
     echo "::error title=Source fetch failed::$pkg"
     tail -18 "$log"
+    echo
     return 1
   fi
+  echo "Fetched $pkg"
 }
 export -f get_source
-xargs -r -n1 -P4 bash -c 'get_source "$1"' _ < "$RUNNER_TEMP/packages"
+xargs -r -n1 -P6 bash -c 'get_source "$1"' _ < "$RUNNER_TEMP/packages"
 du -sh sources
 find sources -type f -name '*.sha256' | wc -l

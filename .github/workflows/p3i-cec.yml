@@ -85,6 +85,7 @@ jobs:
         if: env.PROFILE != 'checks'
         run: bash tools/p3i-prefetch.sh
       - name: Prepare immutable inputs
+        shell: bash
         if: env.PROFILE != 'checks' && env.PROFILE != 'sources'
         run: |
           tar -cf - sources | zstd -T2 -2 -o "$RUNNER_TEMP/sources.tar.zst"

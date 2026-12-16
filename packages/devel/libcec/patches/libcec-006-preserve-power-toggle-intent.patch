@@ -1,8 +1,7 @@
 From: CoreELEC
 Subject: [PATCH] libCEC: preserve the interpretation of a held power toggle
 
-Backport the wake-versus-off classification from upstream commit
-efe7d98c891ad26b65f2844c4f7e060476d8cc64 (Pulse-Eight/libcec#744).
+Extend the upstream wake-versus-off classification in 8.1.7.
 An inactive or standby source interprets Power as activation; do not forward
 that activation as a shutdown-capable application key.
 
@@ -15,7 +14,7 @@ No startup grace period, new worker or public adapter ABI change.
 
 --- a/src/libcec/CECClient.h
 +++ b/src/libcec/CECClient.h
-@@ -322,6 +322,8 @@
+@@ -357,6 +357,8 @@
      virtual void                  AddKey(bool bSendComboKey = false, bool bButtonRelease = false);
      virtual void                  AddKey(const cec_keypress &key);
      virtual void                  SetCurrentButton(const cec_user_control_code iButtonCode);
@@ -24,11 +23,10 @@ No startup grace period, new worker or public adapter ABI change.
      virtual uint16_t              CheckKeypressTimeout(void);
      virtual void                  SourceActivated(const cec_logical_address logicalAddress);
      virtual void                  SourceDeactivated(const cec_logical_address logicalAddress);
-@@ -451,6 +453,19 @@
-     void CallbackSourceActivated(bool bActivated, const cec_logical_address logicalAddress);
- 
-     uint32_t DoubleTapTimeoutMS(void);
-+
+@@ -505,6 +507,18 @@
+      *        a phantom release, and a re-attached device re-learns from scratch.
+      */
+     void ResetKeypressState(void);
 +    void ResetKeypress(void);
 +    void ExpirePowerButton(void);
 +    struct PowerButtonState
@@ -44,20 +42,20 @@ No startup grace period, new worker or public adapter ABI change.
  
      CCECProcessor *                          m_processor;                         /**< a pointer to the processor */
      libcec_configuration                     m_configuration;                     /**< the configuration of this client */
+
 --- a/src/libcec/CECClient.cpp
 +++ b/src/libcec/CECClient.cpp
-@@ -42,12 +42,27 @@
+@@ -43,12 +43,27 @@
  #include "devices/CECTV.h"
  #include "implementations/CECCommandHandler.h"
  #include <stdio.h>
 +#include <time.h>
  
  using namespace CEC;
- using namespace P8PLATFORM;
  
  #define LIB_CEC     m_processor->GetLib()
  #define ToString(x) CCECTypeUtils::ToString(x)
-+
+ 
 +static int64_t GetPowerButtonTimeMs(bool &suspendAware)
 +{
 +#if defined(CLOCK_BOOTTIME)
@@ -71,10 +69,11 @@ No startup grace period, new worker or public adapter ABI change.
 +  suspendAware = false;
 +  return GetTimeMs();
 +}
- 
++
  CCECClient::CCECClient(CCECProcessor *processor, const libcec_configuration &configuration) :
      m_processor(processor),
-@@ -115,6 +130,8 @@
+     m_bInitialised(false),
+@@ -113,6 +128,8 @@
  {
    CLockObject lock(m_mutex);
    m_bInitialised = bSetTo;
@@ -83,7 +82,7 @@ No startup grace period, new worker or public adapter ABI change.
  }
  
  bool CCECClient::IsRegistered(void)
-@@ -127,6 +144,8 @@
+@@ -125,6 +142,8 @@
  {
    CLockObject lock(m_mutex);
    m_bRegistered = bSetTo;
@@ -92,15 +91,15 @@ No startup grace period, new worker or public adapter ABI change.
  }
  
  bool CCECClient::OnRegister(void)
-@@ -1025,6 +1044,7 @@
+@@ -1157,6 +1176,7 @@
  
    {
      CLockObject lock(m_mutex);
 +    ExpirePowerButton();
-     if (m_iCurrentButton != CEC_USER_CONTROL_CODE_UNKNOWN)
-     {
-       unsigned int duration = (unsigned int) (GetTimeMs() - m_updateButtontime);
-@@ -1075,6 +1095,8 @@
+     // the device sends its own release messages, so we can relax the synthesized
+     // release into a stuck-key backstop and stop cutting long-presses short
+     if (bButtonRelease)
+@@ -1212,6 +1232,8 @@
  
    {
      CLockObject lock(m_mutex);
@@ -109,17 +108,21 @@ No startup grace period, new worker or public adapter ABI change.
      if (m_configuration.iComboKeyTimeoutMs > 0 && m_iCurrentButton == comboKey && key.duration == 0)
      {
        // stop + ok -> exit
-@@ -1150,6 +1172,9 @@
+@@ -1239,7 +1261,12 @@
+     // proven it sends its own releases, stretch this to a stuck-key backstop so a
+     // long-press isn't cut short by a fake release beating the real one.
+     int64_t iReleaseDelayMs = m_configuration.iButtonReleaseDelayMs ? m_configuration.iButtonReleaseDelayMs : CEC_BUTTON_TIMEOUT;
+-    if (m_bSeenButtonRelease && !m_configuration.iButtonRepeatRateMs)
++    // A lost release must not turn the next independent power toggle into
++    // a repeat just because the TV usually sends releases for other keys.
++    if (m_bSeenButtonRelease && !m_configuration.iButtonRepeatRateMs &&
++        key.keycode != CEC_USER_CONTROL_CODE_POWER &&
++        key.keycode != CEC_USER_CONTROL_CODE_POWER_TOGGLE_FUNCTION &&
++        key.keycode != CEC_USER_CONTROL_CODE_POWER_ON_FUNCTION)
+       iReleaseDelayMs = std::max(iReleaseDelayMs, (int64_t)CEC_BUTTON_RELEASE_BACKSTOP_MS);
  
- void CCECClient::SetCurrentButton(const cec_user_control_code iButtonCode)
- {
-+  CLockObject lock(m_mutex);
-+  ExpirePowerButton();
-+  m_powerButton = PowerButtonState();
-   // push a keypress to the buffer with 0 duration and another with the duration set when released
-   cec_keypress key;
-   key.duration = 0;
-@@ -1159,8 +1184,96 @@
+     if (m_iCurrentButton == key.keycode)
+@@ -1309,6 +1336,92 @@
    AddKey(key);
  }
  
@@ -211,71 +214,60 @@ No startup grace period, new worker or public adapter ABI change.
 +
  uint16_t CCECClient::CheckKeypressTimeout(void)
  {
-+  CLockObject lock(m_mutex);
-+  ExpirePowerButton();
    // time when we'd like to be called again
-   uint64_t timeout = CEC_PROCESSOR_SIGNAL_WAIT_TIME;
-   cec_keypress key;
+@@ -1317,10 +1430,11 @@
+   key.keycode = CEC_USER_CONTROL_CODE_UNKNOWN;
+   key.duration = 0;
+ 
+-  if (m_iCurrentButton == CEC_USER_CONTROL_CODE_UNKNOWN)
+-	  return (uint16_t)timeout;
+-  {
+-    CLockObject lock(m_mutex);
++  {
++    CLockObject lock(m_mutex);
++    ExpirePowerButton();
++    if (m_iCurrentButton == CEC_USER_CONTROL_CODE_UNKNOWN)
++      return (uint16_t)timeout;
+     uint64_t iNow = GetTimeMs();
+     LIB_CEC->AddLog(CEC_LOG_DEBUG, "%s T:%.3f", __FUNCTION__, iNow*1e-3);
+     cec_user_control_code comboKey(m_configuration.comboKey);
+@@ -1399,13 +1513,7 @@
+ void CCECClient::ResetKeypressState(void)
+ {
+   CLockObject lock(m_mutex);
+-  m_iCurrentButton      = CEC_USER_CONTROL_CODE_UNKNOWN;
+-  m_initialButtontime   = 0;
+-  m_updateButtontime    = 0;
+-  m_repeatButtontime    = 0;
+-  m_releaseButtontime   = 0;
+-  m_pressedButtoncount  = 0;
+-  m_releasedButtoncount = 0;
++  ResetKeypress();
+   m_bSeenButtonRelease  = false;
+ }
+ 
+
 --- a/src/libcec/implementations/CECCommandHandler.cpp
 +++ b/src/libcec/implementations/CECCommandHandler.cpp
-@@ -758,25 +758,30 @@
-   if (!device)
-     return CEC_ABORT_REASON_INVALID_OPERAND;
+@@ -791,10 +791,13 @@
+   }
  
-+  const cec_user_control_code key = (cec_user_control_code)command.parameters[0];
-+  const bool bPowerToggle = (key == CEC_USER_CONTROL_CODE_POWER ||
-+                            key == CEC_USER_CONTROL_CODE_POWER_TOGGLE_FUNCTION);
-+  bool bPowerOn(true);
-+  if (bPowerToggle)
-+  {
-+    const cec_power_status status = device->GetCurrentPowerStatus();
-+    // A TV selecting an inactive source uses a toggle to wake it, even when
-+    // the application is already running. Resolve this before its key callback.
-+    bPowerOn = !device->IsActiveSource() ||
-+        !(status == CEC_POWER_STATUS_ON || status == CEC_POWER_STATUS_IN_TRANSITION_STANDBY_TO_ON);
-+  }
-+
    CECClientPtr client = device->GetClient();
-   if (client)
--    client->SetCurrentButton((cec_user_control_code) command.parameters[0]);
--
--  if (command.parameters[0] == CEC_USER_CONTROL_CODE_POWER ||
--      command.parameters[0] == CEC_USER_CONTROL_CODE_POWER_ON_FUNCTION||
--      command.parameters[0] == CEC_USER_CONTROL_CODE_POWER_TOGGLE_FUNCTION)
--  {
--    bool bPowerOn(true);
--
--    // CEC_USER_CONTROL_CODE_POWER and CEC_USER_CONTROL_CODE_POWER_TOGGLE_FUNCTION operate as a toggle
--    // assume CEC_USER_CONTROL_CODE_POWER_ON_FUNCTION does not
--    if (command.parameters[0] == CEC_USER_CONTROL_CODE_POWER ||
--        command.parameters[0] == CEC_USER_CONTROL_CODE_POWER_TOGGLE_FUNCTION)
--    {
--      cec_power_status status = device->GetCurrentPowerStatus();
--      bPowerOn = !(status == CEC_POWER_STATUS_ON || status == CEC_POWER_STATUS_IN_TRANSITION_STANDBY_TO_ON);
--    }
--
+-  // a toggle that woke this device is the TV's wake-up, not a keypress: the client's power
+-  // key would switch off what the TV just switched on
+-  if (client && !(bPowerToggle && bPowerOn))
+-    client->SetCurrentButton(key);
++  if (client)
 +  {
 +    if (bPowerToggle)
 +      bPowerOn = client->SetCurrentPowerButton(command, bPowerOn);
 +    else
 +      client->SetCurrentButton(key);
 +  }
-+
-+  if (bPowerToggle || key == CEC_USER_CONTROL_CODE_POWER_ON_FUNCTION)
-+  {
-     if (bPowerOn)
-     {
-       device->ActivateSource();
-@@ -788,7 +793,7 @@
-       device->SetMenuState(CEC_MENU_STATE_DEACTIVATED);
-     }
-   }
--  else if (command.parameters[0] != CEC_USER_CONTROL_CODE_POWER_OFF_FUNCTION)
-+  else if (key != CEC_USER_CONTROL_CODE_POWER_OFF_FUNCTION)
+ 
+   if (bPowerToggle || key == CEC_USER_CONTROL_CODE_POWER_ON_FUNCTION)
    {
-     // we're not marked as active source, but the tv sends keypresses to us, so assume it forgot to activate us
-     if (!device->IsActiveSource() && command.initiator == CECDEVICE_TV && command.destination != CECDEVICE_AUDIOSYSTEM)
-@@ -806,7 +811,7 @@
+@@ -827,7 +830,7 @@
  
    CECClientPtr client = m_processor->GetClient(command.destination);
    if (client)
@@ -284,9 +276,10 @@ No startup grace period, new worker or public adapter ABI change.
  
    return COMMAND_HANDLED;
  }
+
 --- a/src/libcec/implementations/RLCommandHandler.cpp
 +++ b/src/libcec/implementations/RLCommandHandler.cpp
-@@ -128,7 +128,7 @@
+@@ -127,7 +127,7 @@
        break;
      // user control released
      case CEC_OPCODE_USER_CONTROL_RELEASE:

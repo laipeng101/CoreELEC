@@ -116,7 +116,7 @@ configure_package() {
 
   if [ "${CEC_SUPPORT}" = yes ]; then
     PKG_DEPENDS_TARGET+=" libcec"
-    KODI_CEC="-DENABLE_CEC=ON"
+    KODI_CEC="-DENABLE_CEC=ON -DENABLE_INTERNAL_CEC=OFF"
   else
     KODI_CEC="-DENABLE_CEC=OFF"
   fi

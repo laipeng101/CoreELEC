@@ -1,0 +1,31 @@
+From: CoreELEC P3i
+Subject: [PATCH] CEC: keep the stored held-key delay when building against libCEC 8
+
+The persisted double_tap_timeout_ms setting controls the time before
+auto-repeat in this skin. In libCEC 8 the old field suppresses distinct
+presses. Leave suppression at the library default.
+
+--- a/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
++++ b/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
+@@ -1720,8 +1720,8 @@
+   // set the boolean settings
+   m_configuration.bActivateSource = config.bActivateSource;
+ 
+-  m_configuration.iDoubleTapTimeoutMs = config.iDoubleTapTimeoutMs;
+-  bChanged |= SetSetting("double_tap_timeout_ms", (int)m_configuration.iDoubleTapTimeoutMs);
++  m_configuration.iButtonRepeatDelayMs = config.iButtonRepeatDelayMs;
++  bChanged |= SetSetting("double_tap_timeout_ms", (int)m_configuration.iButtonRepeatDelayMs);
+ 
+   m_configuration.iButtonRepeatRateMs = config.iButtonRepeatRateMs;
+   bChanged |= SetSetting("button_repeat_rate_ms", (int)m_configuration.iButtonRepeatRateMs);
+@@ -1857,8 +1857,8 @@
+       (iStandbyAction == LOCALISED_ID_SUSPEND || iStandbyAction == LOCALISED_ID_HIBERNATE) ? 1 : 0;
+   m_bShutdownOnStandby = iStandbyAction == LOCALISED_ID_POWEROFF;
+ 
+-  // double tap prevention timeout in ms
+-  m_configuration.iDoubleTapTimeoutMs = GetSettingInt("double_tap_timeout_ms");
++  // Preserve the held-key delay stored by Kodi 21.
++  m_configuration.iButtonRepeatDelayMs = GetSettingInt("double_tap_timeout_ms");
+   m_configuration.iButtonRepeatRateMs = GetSettingInt("button_repeat_rate_ms");
+   m_configuration.iButtonReleaseDelayMs = GetSettingInt("button_release_delay_ms");
+ 

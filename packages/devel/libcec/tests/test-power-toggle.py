@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Production-method CEC power interpretation tests with native transport adapters.
 
-Uses actual CEC types, P8 mutexes, key/release/timeout methods and LG init bodies.
+Uses actual CEC types, libCEC mutexes, key/release/timeout methods and LG init bodies.
 The bus, callback delivery and clock are deterministic host adapters. This is not
 a full libCEC link, target execution, HDMI simulation or physical acceptance.
 """
@@ -31,9 +31,8 @@ PREAMBLE = r'''
 #include <string>
 #include <vector>
 #include "cectypes.h"
-#include "p8-platform/threads/mutex.h"
+#include "platform/threads/mutex.h"
 using namespace CEC;
-using namespace P8PLATFORM;
 int64_t now = 1000;
 int64_t suspendedMs = 0;
 bool bootClockWorks = true;
@@ -70,6 +69,7 @@ public:
   int64_t m_initialButtontime=0, m_updateButtontime=0, m_repeatButtontime=0;
   int64_t m_releaseButtontime=0;
   int m_pressedButtoncount=0, m_releasedButtoncount=0;
+  bool m_bSeenButtonRelease=false;
   std::vector<cec_keypress> keys;
   CCECClient() { m_configuration.Clear(); }
   void AddKey(bool bSendComboKey=false, bool bButtonRelease=false);
@@ -141,6 +141,7 @@ public:
   void HandleVendorCommandPowerOnStatus(const cec_command&);
   void TransmitVendorCommandSLAckInit(cec_logical_address, cec_logical_address);
   void SetSLInitialised();
+  void IgnoreTvRoutingChanges() {}
   bool Transmit(cec_command&, bool, bool) { return true; }
 };
 class CRLCommandHandler : public CCECCommandHandler {
@@ -229,7 +230,8 @@ void test(const std::string& name) {
   } else if (name=="release-then-off") {
     f.wake(); now+=100; f.release(); f.client->keys.clear(); now+=100; f.press();
     require(f.shutdownKeys()>0,"next independent active power press works");
-  } else if (name=="lost-release" || name=="timeout-poll") {
+  } else if (name=="lost-release" || name=="timeout-poll" || name=="learned-release") {
+    if (name=="learned-release") { f.press(CEC_USER_CONTROL_CODE_UP); now+=100; f.release(); }
     f.wake(); f.client->keys.clear(); now+=CEC_BUTTON_TIMEOUT+1;
     if (name=="timeout-poll") f.client->CheckKeypressTimeout();
     f.press();
@@ -397,7 +399,7 @@ int main(int argc,char**argv) {
 '''
 
 CASES = ('lg-replay', 'held-wake', 'held-wake-repeat', 'held-off',
-         'release-then-off', 'lost-release', 'timeout-poll', 'ordinary-replacement',
+         'release-then-off', 'lost-release', 'timeout-poll', 'learned-release', 'ordinary-replacement',
          'different-sender', 'different-destination', 'different-key',
          'retire-initialised', 'retire-registered', 'retire-off', 'matrix',
          'explicit-power', 'explicit-interruption', 'combo', 'validation',
@@ -452,14 +454,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--baseline', type=Path, required=True)
-    parser.add_argument('--p8', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--upstream-press', type=Path)
     args = parser.parse_args()
     out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)
-    include = out / 'include'; include.mkdir(exist_ok=True)
-    link = include / 'p8-platform'
-    if not link.exists(): link.symlink_to((args.p8 / 'src').resolve(), target_is_directory=True)
+    include = args.source.resolve() / 'src/libcec'
     env = dict(os.environ, ASAN_OPTIONS='detect_leaks=0', UBSAN_OPTIONS='halt_on_error=1')
     receipts = []
 
@@ -493,6 +492,8 @@ def main():
         ('raw-wake', 'key.keycode = bPowerOn ? CEC_USER_CONTROL_CODE_POWER_ON_FUNCTION : button;',
          'key.keycode = button;', 'lg-replay'),
         ('stateless-hold', 'if (m_powerButton.key == button &&', 'if (false && m_powerButton.key == button &&', 'held-wake'),
+        ('power-backstop', 'if (m_bSeenButtonRelease && !m_configuration.iButtonRepeatRateMs &&',
+         'if (m_bSeenButtonRelease || !m_configuration.iButtonRepeatRateMs &&', 'learned-release'),
         ('no-suspend-expiry', 'm_powerButton.releaseTime <= powerTime ||',
          'false ||', 'suspend-off-cached-on'),
         ('no-clock-mode-fence', 'm_powerButton.suspendAware != suspendAware ||',

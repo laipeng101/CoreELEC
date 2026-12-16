@@ -51,3 +51,15 @@ jobs:
         with:
           path: build.CoreELEC-*
           key: p3i-ng-3410910-partial-${{ github.run_id }}-${{ github.run_attempt }}
+  cec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [compile, addresses, lifetime, power]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash tools/p3i-test-cec.sh "${{ matrix.test }}"

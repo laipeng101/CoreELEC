@@ -34,6 +34,8 @@ on `p3i-t5-libcec8`. Pushes use `checks` and skip Markdown-only changes.
 | `checks` | Workflow and script validation, host libCEC build and tests, HDMI address regression, T5 package plans and patch application |
 | `sources` | Also fetch the image plan through T5's package downloader, verify the T5 add-ons and Kodi DVD archives |
 | `cec` | Cross-build the ARM libCEC library and client with the T5 toolchain |
+| `llvm` | Build the host tools and LLVM payload for the Rust compiler |
+| `drivers` | Prepare both kernel and driver trees, omitting the Rust and Kodi target builds |
 | `kodi` | Build the ARM Kodi executable with libCEC and publish the components for inspection |
 | `t5` | Build an update with the original T5 kernel |
 | `vsdb` | Build an update with the [HDMI VSDB correction](https://github.com/pannal/linux-amlogic/commit/6e26178e55e887296d14a9150cfb8a29caa47872) |
@@ -47,12 +49,43 @@ build trees are for development. Download results within 14 days.
 [Source prefetch](tools/p3i-prefetch.sh) tries alternate HTTPS mirrors for
 unreachable archives only when the T5 recipe pins a SHA-256. The normal T5
 downloader still checks the source cache. A mirror must serve the exact bytes.
+Both variants pin the original [WireGuard compatibility module release](https://lists.zx2c4.com/pipermail/wireguard/2022-June/007660.html)
+from the Buildroot mirror. Its version matches T5. Its archive digest follows
+[CoreELEC 21](https://github.com/CoreELEC/CoreELEC/blob/coreelec-21/packages/network/wireguard-linux-compat/package.mk)
+because the later T5 snapshot archive could no longer be fetched.
 
 The hosted runner uses Ubuntu 24.04 x86-64. Host C/C++ flags target a generic
 x86-64 CPU across runners. T5 still selects the target CPU and hard-float ABI.
-The SDK, LLVM, Rust/libdovi and Kodi stages pass verified build trees by artifact
-ID. Reuse requires the same branch, workflow and input fingerprint, with at
-least a day left on a five-day checkpoint. Compiler object caches are optional.
+
+```mermaid
+flowchart LR
+    checks[Checks and sources] --> host[Host tools]
+    host --> sdk[ARM SDK]
+    host --> llvm[LLVM]
+    sdk --> runtime[Rust and libdovi]
+    llvm --> runtime
+    sdk --> platform[Platform and Kodi dependencies]
+    platform --> kodi[Kodi]
+    runtime --> kodi
+    platform --> t5[T5 kernel and drivers]
+    platform --> vsdb[VSDB kernel and drivers]
+    t5 --> first[T5 update]
+    vsdb --> second[VSDB update]
+    kodi --> first
+    kodi --> second
+```
+
+[The planner](tools/p3i-plan.py) derives the platform targets from the actual
+package graph. Kodi needs the original kernel through opengl-meson and the
+TEE driver. The VSDB job cleans the T5 kernel and TEE driver before building
+its own modules. The two images use one Kodi installation and one libCEC.
+The runtime job combines the SDK with only LLVM's extra files. Cargo exports
+libdovi's staged files to the regular package installer. The packaging jobs
+check kernel source, packaged binaries, add-on manifests and checksums.
+
+Source archives last three days. The `sources` profile always queries the servers.
+Jobs pass verified build trees or package files by artifact ID. Reuse requires the same branch, workflow and input fingerprint, with at
+least a day left on an artifact. Build checkpoints last five days. Compiler object caches are optional.
 Select `cold` for a clean rebuild without reading old checkpoints or compiler
 caches. Inspect the dependency plans and package logs on failure. Retry a
 transient error with **Re-run failed jobs** while upstream artifacts exist.

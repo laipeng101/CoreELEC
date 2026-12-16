@@ -58,7 +58,8 @@ jobs:
       PROFILE: ${{ inputs.profile || 'checks' }}
     outputs:
       keys: ${{ steps.plan.outputs.keys }}
-      sources: ${{ steps.input.outputs.artifact-id }}
+      sources: ${{ steps.saved.outputs.id || steps.input.outputs.artifact-id }}
+      source_run: ${{ steps.saved.outputs.run || github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -77,23 +78,43 @@ jobs:
           ./scripts/unpack kodi
           ./scripts/unpack linux
           grep -F iButtonRepeatDelayMs build.*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
+      - name: Look up matching source inputs
+        id: saved
+        if: env.PROFILE != 'checks' && env.PROFILE != 'sources'
+        env:
+          STAGE: inputs
+          COLD: ${{ inputs.cold }}
+          GH_TOKEN: ${{ github.token }}
+          KEYS: ${{ steps.plan.outputs.keys }}
+          TRANSPORT: ${{ hashFiles('tools/p3i-mirror.sh', 'tools/p3i-prefetch.sh', 'tools/p3i-extras.sh') }}
+        shell: bash
+        run: |
+          case "$PROFILE" in
+            llvm|cec|kodi) scope=$PROFILE ;;
+            *) scope=firmware ;;
+          esac
+          CHECKPOINT="inputs-$scope-$(jq -er --arg stage "$scope" '.[$stage]' <<< "$KEYS")-$TRANSPORT"
+          echo "name=$CHECKPOINT" >> "$GITHUB_OUTPUT"
+          export CHECKPOINT
+          bash tools/p3i-lookup.sh
+          if grep -q '^id=' "$GITHUB_OUTPUT"; then echo "Using verified $scope sources" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Fetch pinned add-ons and DVD sources
-        if: env.PROFILE != 'checks' && env.PROFILE != 'cec' && env.PROFILE != 'llvm'
+        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks' && env.PROFILE != 'cec' && env.PROFILE != 'llvm'
         run: bash tools/p3i-extras.sh
       - name: Fetch planned packages with T5 checksum checks
-        if: env.PROFILE != 'checks'
+        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks'
         run: bash tools/p3i-prefetch.sh
       - name: Prepare immutable inputs
         shell: bash
-        if: env.PROFILE != 'checks' && env.PROFILE != 'sources'
+        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks' && env.PROFILE != 'sources'
         run: |
           cp "$RUNNER_TEMP/goals" sources/.p3i-goals
           tar -cf - sources | zstd -T2 -2 -o "$RUNNER_TEMP/sources.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: input
-        if: env.PROFILE != 'checks' && env.PROFILE != 'sources'
+        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks' && env.PROFILE != 'sources'
         with:
-          name: inputs-${{ github.run_attempt }}
+          name: ${{ steps.saved.outputs.name }}
           path: ${{ runner.temp }}/sources.tar.zst
           compression-level: 0
           retention-days: 3
@@ -126,6 +147,7 @@ jobs:
       stage: host
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).host }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
   sdk:
     needs: [prepare, host]
@@ -135,6 +157,7 @@ jobs:
       stage: sdk
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).sdk }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.host.outputs.id }}
       upstream_run: ${{ needs.host.outputs.run }}
@@ -146,6 +169,7 @@ jobs:
       stage: llvm
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).llvm }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.host.outputs.id }}
       upstream_run: ${{ needs.host.outputs.run }}
@@ -157,6 +181,7 @@ jobs:
       stage: cec
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).cec }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.sdk.outputs.id }}
       upstream_run: ${{ needs.sdk.outputs.run }}
@@ -168,6 +193,7 @@ jobs:
       stage: platform
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).platform }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.sdk.outputs.id }}
       upstream_run: ${{ needs.sdk.outputs.run }}
@@ -178,6 +204,7 @@ jobs:
       stage: runtime
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).runtime }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.sdk.outputs.id }}
       upstream_run: ${{ needs.sdk.outputs.run }}
@@ -190,6 +217,7 @@ jobs:
       stage: kodi
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).kodi }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.platform.outputs.id }}
       upstream_run: ${{ needs.platform.outputs.run }}
@@ -205,6 +233,7 @@ jobs:
       variant: t5
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}-t5
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.platform.outputs.id }}
       upstream_run: ${{ needs.platform.outputs.run }}
@@ -216,6 +245,7 @@ jobs:
       variant: t5
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.drivers_t5.outputs.id }}
       upstream_run: ${{ needs.drivers_t5.outputs.run }}
@@ -230,6 +260,7 @@ jobs:
       variant: vsdb
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}-vsdb
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.platform.outputs.id }}
       upstream_run: ${{ needs.platform.outputs.run }}
@@ -241,6 +272,7 @@ jobs:
       variant: vsdb
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}
       sources: ${{ needs.prepare.outputs.sources }}
+      source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.drivers_vsdb.outputs.id }}
       upstream_run: ${{ needs.drivers_vsdb.outputs.run }}

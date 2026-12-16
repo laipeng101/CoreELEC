@@ -20,6 +20,9 @@ on:
       upstream_run:
         type: string
         default: ''
+      source_run:
+        type: string
+        required: true
       sources:
         type: string
         required: true
@@ -71,7 +74,12 @@ jobs:
         run: echo "[$CHECKPOINT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ steps.reuse.outputs.run }}/artifacts/${{ steps.reuse.outputs.id }})" >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare host
         if: "!steps.reuse.outputs.id"
-        run: bash tools/p3i-runner.sh
+        run: |
+          bash tools/p3i-runner.sh
+          case "$STAGE" in
+            platform|drivers|firmware)
+              command -v cpio || sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends cpio ;;
+          esac
       - name: Restore exact upstream build tree
         if: "!steps.reuse.outputs.id && inputs.upstream != ''"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -116,6 +124,7 @@ jobs:
           elif [[ $STAGE == firmware ]]; then
             tar --zstd --keep-old-files -xf "$payload"
             bash tools/p3i-verify.sh checkpoint kodi
+            sha256sum build.CoreELEC-*/install_pkg/{kodi-aml-*/usr/lib/kodi/kodi.bin,libcec-*/usr/lib/libcec.so.8.1.7,linux-amlogic-*/.image/Image.lzo} > "$RUNNER_TEMP/before-release.sha256"
           elif [[ $STAGE == kodi ]]; then
             dest=build.CoreELEC-Amlogic-ng.arm-21/.p3i-dovi
             mkdir "$dest"
@@ -129,6 +138,8 @@ jobs:
         if: "!steps.reuse.outputs.id"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
           artifact-ids: ${{ inputs.sources }}
           merge-multiple: true
           digest-mismatch: error
@@ -153,7 +164,12 @@ jobs:
       - name: Build and verify
         id: compile
         if: "!steps.reuse.outputs.id"
-        run: timeout --kill-after=2m 305m bash tools/p3i-stage.sh
+        run: |
+          timeout --kill-after=2m 305m bash tools/p3i-stage.sh
+          if [[ $STAGE == firmware ]]; then
+            sha256sum -c "$RUNNER_TEMP/before-release.sha256"
+            cat "$RUNNER_TEMP/before-release.sha256" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Summarize compiler cache
         if: "!cancelled() && steps.compile.outcome != 'skipped'"
         run: |

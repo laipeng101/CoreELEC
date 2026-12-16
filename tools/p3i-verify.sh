@@ -41,7 +41,13 @@ case "$1" in
     tools=$PWD/build.CoreELEC-Amlogic-ng.arm-21/toolchain
     case "$2" in
       host|sdk) ;;
-      drivers) test -s build.CoreELEC-*/install_pkg/linux-amlogic-*/.image/Image.lzo ;;
+      drivers)
+        pkg=$PWD/build.CoreELEC-Amlogic-ng.arm-21/install_pkg
+        for f in Image.lzo System.map Module.symvers; do
+          test -s "$pkg"/linux-amlogic-*/.image/"$f"
+        done
+        cmp "$pkg"/linux-amlogic-*/.image/Module.symvers \
+          "$pkg"/dovi5-prepare-*/usr/lib/coreelec/dovi5-Module.symvers ;;
       platform) bash "$0" cec ;;
       llvm)
         targets=$("$tools/bin/llvm-config" --targets-built)
@@ -86,8 +92,9 @@ case "$1" in
     md5sum -c target/{KERNEL,SYSTEM}.md5
     cmp target/KERNEL "$installed"/linux-amlogic-*/.image/Image.lzo
     addons=(repository.dontpanic repository.p3i service.p3i.sb)
-    unsquashfs -no-progress -d root target/SYSTEM etc/os-release usr/lib/kodi \
+    unsquashfs -no-progress -d root target/SYSTEM opt etc/os-release usr/lib/kodi \
       usr/lib/libcec.so\* usr/bin/cec-client\* "${addons[@]/#/usr/share/kodi/addons/}"
+    test "$(readlink root/opt)" = /storage/.opt
     cmp "$kodi" root/usr/lib/kodi/kodi.bin
     cmp "$lib" root/usr/lib/libcec.so.8.1.7
     for id in "${addons[@]}"; do

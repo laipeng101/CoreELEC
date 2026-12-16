@@ -1,0 +1,53 @@
+name: P3i T5 · ARM libCEC 8
+on:
+  push:
+    branches: [p3i-t5-libcec8]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+env:
+  PROJECT: Amlogic-ce
+  DEVICE: Amlogic-ng
+  ARCH: arm
+  CCACHE_DISABLE: '1'
+  CONCURRENCY_MAKE_LEVEL: '4'
+  THREADCOUNT: '3'
+  MTIMMEDIATE: 'no'
+  MTCOLORS: 'no'
+  LC_ALL: C.UTF-8
+
+jobs:
+  toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    concurrency: t5-arm-toolchain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare ephemeral runner
+        run: bash tools/p3i-runner.sh
+      - uses: actions/cache/restore@v4
+        id: sdk
+        with:
+          path: build.CoreELEC-*
+          key: p3i-ng-3410910-gcc-v1
+          restore-keys: p3i-ng-3410910-partial-
+      - name: Bootstrap T5 toolchain
+        if: steps.sdk.outputs.cache-hit != 'true'
+        id: bootstrap
+        run: timeout 315m ./scripts/build_mt toolchain
+      - name: Show diagnostics
+        if: failure()
+        run: bash tools/p3i-runner.sh logs
+      - uses: actions/cache/save@v4
+        if: "!cancelled() && steps.bootstrap.outcome == 'success'"
+        with:
+          path: build.CoreELEC-*
+          key: p3i-ng-3410910-gcc-v1
+      - uses: actions/cache/save@v4
+        if: "failure() && steps.bootstrap.outcome == 'failure'"
+        with:
+          path: build.CoreELEC-*
+          key: p3i-ng-3410910-partial-${{ github.run_id }}-${{ github.run_attempt }}

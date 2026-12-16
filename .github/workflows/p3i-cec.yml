@@ -36,33 +36,26 @@ jobs:
           persist-credentials: false
       - name: Exercise both pinned HDMI EDID parsers
         run: bash tools/p3i-test-edid.sh
-      - name: Verify source checkouts and T5 build graph
+      - run: bash tools/p3i-env.sh
+      - name: Verify host flags, source pins and package fingerprints
+        env:
+          PROFILE: both
+          KERNEL_VARIANT: vsdb
         run: |
           bash tools/p3i-runner.sh
+          python3 tools/p3i-plan.py
           bash tools/p3i-sources.sh
-          patch --dry-run --batch --fuzz=0 -d sources/kodi/xbmc-local -p1 < projects/Amlogic-ce/packages/mediacenter/kodi/patches/kodi-001-libcec8-repeat-delay.patch
-          ./scripts/pkgjson | ./scripts/genbuildplan.py --show-wants --with-json "$RUNNER_TEMP/plan.json" --build image > "$RUNNER_TEMP/plan"
-          for package in kodi libcec libdovi; do
-            grep -E "^(build|install) +$package +" "$RUNNER_TEMP/plan"
-          done
-          if git grep -n -F 'libcec.so.6' -- 'projects/**/kodi-config'; then exit 1; fi
-      - name: Check all source downloads for both images
-        run: bash tools/p3i-prefetch.sh
-      - name: Check unpacking before compilation
+          git grep -n -E -- '-m(arch|tune)=native|target-cpu=native' -- 'config/*' 'packages/**/package.mk' 'projects/Amlogic-ce/**/package.mk' || true
+      - name: Verify the three required Kodi add-ons and DVD archives
+        run: bash tools/p3i-extras.sh
+      - name: Apply the real T5 patches
         run: |
           ./scripts/unpack libcec
           ./scripts/unpack kodi
-          git grep -n -E -- '-m(arch|tune)=native|target-cpu=native' -- 'config/*' 'packages/**/package.mk' 'projects/Amlogic-ce/**/package.mk' || true
-          sed -n '295,308p' projects/Amlogic-ce/packages/mediacenter/kodi/package.mk
-      - name: Save source checksums and dependency graph
-        if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/report"
-          if [[ -f $RUNNER_TEMP/plan.json ]]; then cp "$RUNNER_TEMP"/plan* "$RUNNER_TEMP/report/"; fi
-          if [[ -d sources ]]; then find sources -name '*.sha256' -exec sha256sum {} + > "$RUNNER_TEMP/report/receipts.txt"; fi
+          ./scripts/unpack linux
+          grep -F iButtonRepeatDelayMs build.*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
       - uses: actions/upload-artifact@v6
-        if: always()
         with:
-          name: T5-source-checks
-          path: ${{ runner.temp }}/report
-          retention-days: 3
+          name: T5-plans
+          path: ${{ runner.temp }}/plan.json
+          retention-days: 2

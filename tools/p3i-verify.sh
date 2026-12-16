@@ -4,7 +4,7 @@ check_lib() {
   local lib=$1/usr/lib/libcec.so.8
   test "$(readlink "$lib")" = libcec.so.8.1.7
   readelf -h "$lib" | grep 'Machine:.* ARM$'
-  readelf -d "$lib" | grep -F '[libcec.so.8]'
+  readelf -d "$lib" | grep -E '\(SONAME\).*\[libcec\.so\.8\]'
   strings "$lib" | grep -F AOCEC > /dev/null
   test ! -L "$1/usr/lib/libcec.so.6"
 }
@@ -14,17 +14,21 @@ check_kodi() {
   readelf -h "$bin" | grep 'Machine:.* ARM$'
   readelf -A "$bin" | grep 'Tag_ABI_VFP_args: VFP registers'
   local libraries
-  libraries=$(readelf -d "$bin" | grep -F '[libcec.so.')
+  libraries=$(readelf -d "$bin" | grep -E '\(NEEDED\).*\[libcec\.so\.')
   echo "$libraries"
   [[ $libraries == *'[libcec.so.8]' && $libraries != *$'\n'* ]]
 }
 
 case "$1" in
   compiler)
-    compiler=(build.CoreELEC-*/toolchain/bin/arm*-libreelec-linux-gnueabihf-g++)
-    test "${#compiler[@]}" = 1
-    echo 'int main() { return 0; }' | "${compiler[0]}" -x c++ - -o "$RUNNER_TEMP/probe"
-    readelf -h "$RUNNER_TEMP/probe" | grep 'Machine:.* ARM$' ;;
+    bin=(build.CoreELEC-*/toolchain/bin)
+    run_probe() {
+      echo 'int main() { return 0; }' | "$1" -x "$2" - -o "$RUNNER_TEMP/probe"
+      readelf -h "$RUNNER_TEMP/probe" | grep "Machine:.*$3"
+    }
+    run_probe "$bin"/host-gcc c X86-64
+    run_probe "$bin"/arm*-libreelec-linux-gnueabihf-gcc c ' ARM$'
+    run_probe "$bin"/arm*-libreelec-linux-gnueabihf-g++ c++ ' ARM$' ;;
   cec) check_lib build.CoreELEC-*/install_pkg/libcec-* ;;
   kodi)
     check_lib build.CoreELEC-*/install_pkg/libcec-*
@@ -52,7 +56,7 @@ case "$1" in
     unsquashfs -no-progress -d root target/SYSTEM etc/os-release usr/lib/kodi usr/lib/libcec.so\* usr/bin/cec-client\*
     grep -F "BUILD_ID=\"$GITHUB_SHA\"" root/etc/os-release
     grep -F 'COREELEC_ARCH="Amlogic-ng.arm"' root/etc/os-release
-    grep -F "BUILDER_NAME=\"$BUILDER_NAME\"" root/etc/os-release
+    grep -F "BUILDER_NAME=\"p3i-cec8-$KERNEL_VARIANT\"" root/etc/os-release
     check_lib root
     check_kodi root
     # The command-line client uses cecloader.h and dlopen, unlike Kodi.

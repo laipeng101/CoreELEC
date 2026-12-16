@@ -447,18 +447,23 @@ post_makeinstall_target() {
     sed -e "s|@ADDON_REPO_NAME@|${ADDON_REPO_NAME}|g" -i ${INSTALL}/usr/share/kodi/addons/${ADDON_REPO_ID}/addon.xml
     sed -e "s|@ADDON_VERSION@|${ADDON_VERSION}|g" -i ${INSTALL}/usr/share/kodi/addons/${ADDON_REPO_ID}/addon.xml
 
-  # The add-on manifest requires these add-ons, and Kodi does not start
-  # without them. Each build fetches the latest zip and keeps the zip in the
-  # sources cache, for a build while the host is down.
-  DONTPANIC_FILE=$(curl -sL https://pm4k.eu | grep -oP 'repository\.dontpanic[^"]*\.zip' | head -1)
-  install_remote_addon repository.dontpanic "${DONTPANIC_FILE:+https://pm4k.eu/${DONTPANIC_FILE}}"
+  # CI uses the checksummed T5 add-ons for both image variants.
+  if [ -n "${P3I_ADDONS_DIR}" ]; then
+    cp -a "${P3I_ADDONS_DIR}/." "${INSTALL}/usr/share/kodi/addons/"
+  else
+    # The add-on manifest requires these add-ons, and Kodi does not start
+    # without them. Each build fetches the latest zip and keeps the zip in the
+    # sources cache, for a build while the host is down.
+    DONTPANIC_FILE=$(curl -sL https://pm4k.eu | grep -oP 'repository\.dontpanic[^"]*\.zip' | head -1)
+    install_remote_addon repository.dontpanic "${DONTPANIC_FILE:+https://pm4k.eu/${DONTPANIC_FILE}}"
 
-  P3I_FILE=$(curl -sL https://p3irepo.pm4k.eu | grep -oP 'repository\.p3i[^"]*\.zip' | head -1)
-  install_remote_addon repository.p3i "${P3I_FILE:+https://p3irepo.pm4k.eu/${P3I_FILE}}"
+    P3I_FILE=$(curl -sL https://p3irepo.pm4k.eu | grep -oP 'repository\.p3i[^"]*\.zip' | head -1)
+    install_remote_addon repository.p3i "${P3I_FILE:+https://p3irepo.pm4k.eu/${P3I_FILE}}"
 
-  # p3i seamless-branching helper service
-  P3I_SB_VERSION=$(curl -sL https://p3irepo.pm4k.eu/omega/zips/addons.xml | grep -oP 'id="service\.p3i\.sb"[^>]*version="\K[^"]+' | head -1)
-  install_remote_addon service.p3i.sb "${P3I_SB_VERSION:+https://p3irepo.pm4k.eu/omega/zips/service.p3i.sb/service.p3i.sb-${P3I_SB_VERSION}.zip}"
+    # p3i seamless-branching helper service
+    P3I_SB_VERSION=$(curl -sL https://p3irepo.pm4k.eu/omega/zips/addons.xml | grep -oP 'id="service\.p3i\.sb"[^>]*version="\K[^"]+' | head -1)
+    install_remote_addon service.p3i.sb "${P3I_SB_VERSION:+https://p3irepo.pm4k.eu/omega/zips/service.p3i.sb/service.p3i.sb-${P3I_SB_VERSION}.zip}"
+  fi
 
   mkdir -p ${INSTALL}/usr/share/kodi/config
 

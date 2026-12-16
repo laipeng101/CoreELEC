@@ -21,8 +21,9 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     git -C "$3" checkout -q --detach FETCH_HEAD
     test "$(git -C "$3" rev-parse HEAD)" = "$2"
   }
-  checkout xbmc "$xbmc" sources/kodi/xbmc-local
   checkout linux-amlogic "$linux" "$HOME/linux-amlogic-local"
+  [[ ${1:-all} == kernel ]] && exit 0
+  checkout xbmc "$xbmc" sources/kodi/xbmc-local
   checkout media_modules-aml "$media" sources/media_modules-aml/media_modules-aml-local
   checkout service.coreelec.settings "$settings" sources/service.coreelec.settings/service.coreelec.settings-local
   checkout skin.p3i.estuary "$skin" sources/skin.p3i.estuary/skin.p3i.estuary-local

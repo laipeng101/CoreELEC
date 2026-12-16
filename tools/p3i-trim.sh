@@ -19,5 +19,10 @@ for pkg in gcc binutils cmake llvm rust; do
     fi
   done
 done
-du -sh . toolchain || true
+for pkg in cargo cargo-c; do
+  if [[ -f .stamps/$pkg/build_host ]]; then
+    rm -rf build/"$pkg"-[0-9]*/.x86_64-unknown-linux-gnu/target
+  fi
+done
+du -sh .
 df -h .

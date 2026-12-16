@@ -26,7 +26,7 @@ roots = {path.removesuffix("/package.mk") for path in tracked if path.endswith("
 
 def owner(path):
     parts = path.split("/")
-    if "patches" in parts and "packages" not in parts:
+    if "patches" in parts[:-1] and "packages" not in parts:
         return parts[parts.index("patches") + 1]
     for parent in Path(path).parents:
         if str(parent) in roots:
@@ -50,9 +50,7 @@ for stage, goals in plans.items():
     names = {p.split(":")[0] for row in rows for p in [row["name"], *row["unpacks"]]}
     if stage == "firmware" and not {"libcec", "libdovi", "kodi", "linux"} <= names:
         raise SystemExit("Missing required packages from the image plan")
-    if stage == "cec":
-        names |= {"toolchain"}
-    else:
+    if stage != "cec":
         inherited |= names
         names = inherited
     digest = hashlib.sha256(b"noble-x64-armv8a-hardfloat-v1")

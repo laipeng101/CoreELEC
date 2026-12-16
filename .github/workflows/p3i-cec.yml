@@ -159,8 +159,10 @@ jobs:
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
-      upstream: ${{ needs.host.outputs.id }}
-      upstream_run: ${{ needs.host.outputs.run }}
+      # Import the verified portable SDK once. CoreELEC rechecks every toolchain
+      # stamp and the workflow reruns native and cross-compiler probes.
+      upstream: ${{ !inputs.cold && inputs.profile == 'drivers' && fromJSON(needs.prepare.outputs.keys).sdk == '055a2e423f3f2d47eed384053f55cfb2' && '17029532675' || needs.host.outputs.id }}
+      upstream_run: ${{ !inputs.cold && inputs.profile == 'drivers' && fromJSON(needs.prepare.outputs.keys).sdk == '055a2e423f3f2d47eed384053f55cfb2' && '49852843905' || needs.host.outputs.run }}
   llvm:
     needs: [prepare, host]
     if: inputs.profile != 'cec' && inputs.profile != 'drivers'

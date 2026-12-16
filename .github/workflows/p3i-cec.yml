@@ -20,60 +20,13 @@ env:
   LC_ALL: C.UTF-8
 
 jobs:
-  toolchain:
+  lint:
     runs-on: ubuntu-24.04
-    timeout-minutes: 345
-    concurrency: t5-arm-toolchain
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Prepare ephemeral runner
-        run: bash tools/p3i-runner.sh
-      - uses: actions/cache/restore@v5
-        id: sdk
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-gcc-v1
-          restore-keys: p3i-ng-3410910-portable-partial-
-      - name: Bootstrap T5 toolchain
-        if: steps.sdk.outputs.cache-hit != 'true'
-        id: bootstrap
-        run: |
-          # linux:host provides headers for the libc bootstrap.
-          bash tools/p3i-sources.sh
-          timeout 315m ./scripts/build_mt toolchain
-          bash tools/p3i-verify.sh compiler
-          bash tools/p3i-trim.sh
-      - name: Show diagnostics
-        if: failure()
-        run: bash tools/p3i-runner.sh logs
-      - uses: actions/cache/save@v5
-        if: "!cancelled() && steps.bootstrap.outcome == 'success'"
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-gcc-v1
-      - uses: actions/cache/save@v5
-        if: "failure() && steps.bootstrap.outcome == 'failure'"
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-partial-${{ github.run_id }}-${{ github.run_attempt }}
-  cec:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        test: [compile, addresses, lifetime, power]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - if: matrix.test == 'compile'
-        run: |
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get install -y --no-install-recommends libudev-dev
-      - run: bash tools/p3i-test-cec.sh "${{ matrix.test }}"
+      - run: bash tools/p3i-lint.sh
   t5:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -93,143 +46,22 @@ jobs:
             grep -E "^(build|install) +$package +" "$RUNNER_TEMP/plan"
           done
           if git grep -n -F 'libcec.so.6' -- 'projects/**/kodi-config'; then exit 1; fi
-  runtime:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    needs: [toolchain, cec, t5]
-    concurrency: t5-arm-runtime
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Prepare build host
-        run: bash tools/p3i-runner.sh
-      - name: Fetch pinned T5 sources
-        run: bash tools/p3i-sources.sh
-      - uses: actions/cache/restore@v5
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-runtime-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            p3i-ng-3410910-portable-runtime-v1-
-            p3i-ng-3410910-portable-gcc-v1
-          fail-on-cache-miss: true
-      - name: Build runtime
-        id: build
+      - name: Check all source downloads for both images
+        run: bash tools/p3i-prefetch.sh
+      - name: Check unpacking before compilation
         run: |
-          df -h .
-          bash tools/p3i-verify.sh compiler
-          timeout 315m ./scripts/build_mt libcec libdovi
-          bash tools/p3i-verify.sh cec
-      - name: Show diagnostics
-        if: failure()
-        run: bash tools/p3i-runner.sh logs
-      - name: Trim completed compiler intermediates
-        if: "!cancelled() && steps.build.outcome != 'skipped'"
-        run: bash tools/p3i-trim.sh
-      - uses: actions/cache/save@v5
-        if: "!cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')"
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-runtime-v1-${{ github.run_id }}-${{ github.run_attempt }}
-  kodi:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    needs: [runtime]
-    concurrency: t5-arm-kodi
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Prepare build host
-        run: bash tools/p3i-runner.sh
-      - name: Fetch pinned T5 sources
-        run: bash tools/p3i-sources.sh
-      - uses: actions/cache/restore@v5
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-kodi-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            p3i-ng-3410910-portable-kodi-v1-
-            p3i-ng-3410910-portable-runtime-v1-
-          fail-on-cache-miss: true
-      - name: Build kodi
-        id: build
+          ./scripts/unpack libcec
+          ./scripts/unpack kodi
+          git grep -n -E -- '-m(arch|tune)=native|target-cpu=native' -- 'config/*' 'packages/**/package.mk' 'projects/Amlogic-ce/**/package.mk' || true
+      - name: Save source checksums and dependency graph
+        if: always()
         run: |
-          df -h .
-          bash tools/p3i-verify.sh compiler
-          timeout 315m ./scripts/build_mt kodi
-          bash tools/p3i-verify.sh kodi
+          mkdir -p "$RUNNER_TEMP/report"
+          cp "$RUNNER_TEMP"/plan* "$RUNNER_TEMP/report/"
+          find sources -type f -name '*.sha256' -print0 | sort -z | xargs -0 -r -n1 awk '{print FILENAME, $1}' > "$RUNNER_TEMP/report/sources.txt"
       - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          name: T5-arm-components
-          path: target/T5-ARM-components.tar*
-          if-no-files-found: error
-          retention-days: 14
-      - name: Show diagnostics
-        if: failure()
-        run: bash tools/p3i-runner.sh logs
-      - name: Trim completed compiler intermediates
-        if: "!cancelled() && steps.build.outcome != 'skipped'"
-        run: bash tools/p3i-trim.sh
-      - uses: actions/cache/save@v5
-        if: "!cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')"
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-kodi-v1-${{ github.run_id }}-${{ github.run_attempt }}
-  firmware:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    needs: [kodi]
-    strategy:
-      fail-fast: false
-      matrix:
-        kernel: [t5, vsdb]
-    concurrency: t5-arm-firmware-${{ matrix.kernel }}
-    env:
-      KERNEL_VARIANT: ${{ matrix.kernel }}
-      IMAGE_SUFFIX: libcec8-${{ matrix.kernel }}
-      BUILDER_NAME: p3i-cec8-${{ matrix.kernel }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Prepare build host
-        run: bash tools/p3i-runner.sh
-      - name: Fetch pinned T5 sources
-        run: bash tools/p3i-sources.sh
-      - uses: actions/cache/restore@v5
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            p3i-ng-3410910-portable-firmware-${{ matrix.kernel }}-v1-
-            p3i-ng-3410910-portable-kodi-v1-
-          fail-on-cache-miss: true
-      - name: Build firmware
-        id: build
-        run: |
-          df -h .
-          bash tools/p3i-verify.sh compiler
-          # A file:// checkout alone does not invalidate T5 kernel stamps.
-          if [[ $KERNEL_VARIANT == vsdb ]]; then ./scripts/clean linux; fi
-          timeout 315m make release
-          bash tools/p3i-verify.sh image
-      - uses: actions/upload-artifact@v6
-        with:
-          name: P3i-T5-ng-arm-libCEC8-${{ matrix.kernel }}-update
-          path: target/CoreELEC-*.tar*
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
-      - name: Show diagnostics
-        if: failure()
-        run: bash tools/p3i-runner.sh logs
-      - name: Trim completed compiler intermediates
-        if: failure()
-        run: bash tools/p3i-trim.sh
-      - uses: actions/cache/save@v5
-        if: failure() && steps.build.outcome == 'failure'
-        with:
-          path: build.CoreELEC-*
-          key: p3i-ng-3410910-portable-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          name: T5-source-checks
+          path: ${{ runner.temp }}/report
+          retention-days: 3

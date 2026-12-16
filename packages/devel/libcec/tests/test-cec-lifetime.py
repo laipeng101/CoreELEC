@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded corrected libCEC lifetime checks, extracted from production source.
 
-Includes unmodified P8 thread/event/buffer headers. Native processor/hardware
+Uses libCEC thread/event/buffer headers, gating only worker entry. Native processor/hardware
 operations are adapters; scheduling/destruction observations are explicit fixture
 instrumentation. No faulty baseline, mutation controls or long-drain demonstration.
 ASan/UBSan enabled, leak detection unavailable under sandbox restrictions.
@@ -40,9 +40,8 @@ PREAMBLE = r'''
 #include <thread>
 #include <vector>
 #include "cectypes.h"
-#include "p8-platform/threads/mutex.h"
+#include "platform/threads/mutex.h"
 using namespace CEC;
-using namespace P8PLATFORM;
 void require(bool ok, const char* message) {
   if (!ok) { std::cerr << "FAIL: " << message << std::endl; std::_Exit(1); }
 }
@@ -65,28 +64,10 @@ struct Gate {
     released = true; condition.notify_all();
   }
 };
-// Only the native entry trampoline is gated. Actual P8 CThread handles every
-// running/stopped predicate, condition wait, receipt and completion transition.
 Gate* startupGate = nullptr;
-struct NativeEntry { void* (*handler)(void*); void* argument; Gate* gate; };
-void* nativeEntry(void* raw) {
-  std::unique_ptr<NativeEntry> entry(static_cast<NativeEntry*>(raw));
-  if (entry->gate) entry->gate->pause();
-  return entry->handler(entry->argument);
-}
-bool fixtureThreadsCreate(thread_t& thread, void* (*handler)(void*), void* arg) {
-  auto entry = new NativeEntry{handler, arg, startupGate};
-  if (pthread_create(&thread, GetDetachedThreadAttribute(), nativeEntry, entry)) {
-    delete entry; return false;
-  }
-  return true;
-}
-#undef ThreadsCreate
-#define ThreadsCreate(thread, handler, arg) fixtureThreadsCreate(thread, handler, arg)
-#include "p8-platform/threads/threads.h"
-#undef ThreadsCreate
-#include "p8-platform/util/buffer.h"
-#define SAFE_DELETE(p) do { delete (p); (p) = NULL; } while (0)
+@THREADS@
+#include "platform/util/buffer.h"
+#define SafeDelete(p) do { delete (p); (p) = NULL; } while (0)
 std::atomic<int> responseDestroyed{0}, wrapDestroyed{0};
 std::atomic<bool> stopCallbacksEntered{false};
 Gate* borrowGate = nullptr;
@@ -95,6 +76,8 @@ void borrowCheckpoint() { if (pauseBorrow && borrowGate) borrowGate->pause(); }
 '''
 
 ADAPTERS = r'''
+struct Logger { void AddLog(cec_log_level, const char*) {} } fixtureLogger;
+#define LIB_CEC (&fixtureLogger)
 class CCECClient;
 typedef std::shared_ptr<CCECClient> CECClientPtr;
 std::atomic<bool> allocatorStopObserved{false};
@@ -171,7 +154,10 @@ public:
   int64_t m_initialButtontime, m_updateButtontime, m_repeatButtontime;
   int64_t m_releaseButtontime;
   int32_t m_pressedButtoncount, m_releasedButtoncount;
+  bool m_bSeenButtonRelease;
   int64_t m_iPreventForwardingPowerOffCommand;
+  int64_t m_iLastKeypressTime, m_iLastKeyreleaseTime;
+  cec_keypress m_lastKeypress;
   @BUFFER@
   std::function<void(const cec_command&)> commandCallback;
   std::function<int(cec_menu_state)> menuCallback;
@@ -180,6 +166,8 @@ public:
   @LIFECYCLE@
   void QueueAddCommand(const cec_command&);
   int QueueMenuStateChanged(cec_menu_state);
+  int QueueCommandHandler(const cec_command&);
+  int CallbackCommandHandler(const cec_command&) { return 9; }
   void* Process() override;
   bool IsRegistered() { return m_bRegistered; }
   void SetConfiguration(const libcec_configuration& config) { m_configuration = config; }
@@ -200,11 +188,14 @@ void CCECProcessor::UnregisterClient(CCECClient* client) {
 }
 class CLibCEC {
 public:
+  CMutex m_mutex;
   CCECProcessor* m_cec = new CCECProcessor;
   CECClientPtr m_client;
   std::vector<CECClientPtr> m_clients;
   ~CLibCEC();
   bool Open(const char*, uint32_t);
+  bool OpenPort(const char*, uint32_t);
+  bool OpenFirstAdapter(uint32_t timeout) { return OpenPort("fixture", timeout); }
   void Close();
   void AddLog(cec_log_level, const char*) {}
   void addClient() {
@@ -289,7 +280,9 @@ void menuTest() {
   wrapDestroyed = 0;
   require(lib.m_client->QueueMenuStateChanged(CEC_MENU_STATE_ACTIVATED) == 0,
           "timed-out menu callback must return neutral result");
-  require(wrapDestroyed == 0, "menu timeout deleted result still queued for callback worker");
+  require(lib.m_client->QueueCommandHandler(command) == 0,
+          "timed-out command callback must return neutral result");
+  require(wrapDestroyed == 0, "timeout deleted result still queued for callback worker");
   std::atomic<int> menuCalled{0};
   lib.m_client->menuCallback = [&](cec_menu_state) { ++menuCalled; return 7; };
   blocker.release();
@@ -298,7 +291,8 @@ void menuTest() {
   require(menuCalled == 1, "timed-out retained menu callback not dispatched");
   require(lib.m_client->QueueMenuStateChanged(CEC_MENU_STATE_ACTIVATED) == 7,
           "live menu callback result lost");
-  lib.Close(); require(wrapDestroyed == 3, "callback wrappers not released exactly once");
+  require(lib.m_client->QueueCommandHandler(command) == 9, "live command result lost");
+  lib.Close(); require(wrapDestroyed == 5, "callback wrappers not released exactly once");
 }
 void processorTest() {
   CCECProcessor processor;
@@ -318,7 +312,7 @@ void processorTest() {
   require(!processor.reset && !processor.retired,
           "allocator/checker still active when processor state retired");
   processor.m_connCheck->gate.release();
-  // Keep the allocator active until its real P8 StopThread has been entered.
+  // Keep the allocator active until its real StopThread has been entered.
   // The negative adapter aborts before destruction if this call is omitted.
   for (int i = 0; i < 600 && !allocatorStopObserved; ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -397,7 +391,7 @@ def generate(source):
     responses += block(bus_cpp, get_event) + "\n"
     wrapper = block(client_h, "class CCallbackWrap\n", True)
     wrapper = wrapper.replace("  public:", "  public:\n    ~CCallbackWrap() { ++wrapDestroyed; }", 1)
-    buffer_decl = re.search(r"P8PLATFORM::SyncedBuffer<.*>\s+m_callbackCalls;", client_h).group()
+    buffer_decl = re.search(r"SyncedBuffer<.*>\s+m_callbackCalls;", client_h).group()
     lifecycle = "\n".join("bool " + name + "();" if name == "StartCallbacks" else "void " + name + "();"
                           for name in ("StartCallbacks", "StopCallbacks", "DetachProcessor")
                           if "CCECClient::" + name in client_cpp)
@@ -406,7 +400,8 @@ def generate(source):
     for marker in ("CCECClient::CCECClient(", "CCECClient::~CCECClient(",
                    "bool CCECClient::StartCallbacks(", "void CCECClient::StopCallbacks(",
                    "void CCECClient::DetachProcessor(", "void CCECClient::QueueAddCommand(",
-                   "int CCECClient::QueueMenuStateChanged(", "void* CCECClient::Process("):
+                   "int CCECClient::QueueMenuStateChanged(", "int CCECClient::QueueCommandHandler(",
+                   "void* CCECClient::Process("):
         if marker in client_cpp:
             excerpt = block(client_cpp, marker)
             if marker == "void CCECClient::StopCallbacks(":
@@ -415,26 +410,27 @@ def generate(source):
             functions += excerpt + "\n"
     for marker in ("CCECProcessor::~CCECProcessor(", "void CCECProcessor::Close("):
         functions += block(processor_cpp, marker) + "\n"
-    for marker in ("CLibCEC::~CLibCEC(", "bool CLibCEC::Open(", "void CLibCEC::Close("):
+    for marker in ("CLibCEC::~CLibCEC(", "bool CLibCEC::Open(", "bool CLibCEC::OpenPort(", "void CLibCEC::Close("):
         functions += block(lib_cpp, marker) + "\n"
     log_message = block(read("LibCEC.h"), "struct cec_log_message_cpp", True)
 
-    return PREAMBLE + log_message + responses + wrapper + adapters + functions + TESTS
+    threads = read("platform/threads/threads.h").replace("#pragma once", "")
+    entry = "static void ThreadHandler(CThread *thread)\n    {"
+    assert threads.count(entry) == 1
+    threads = threads.replace(entry, entry + "\n      if (startupGate) startupGate->pause();")
+    return PREAMBLE.replace("@THREADS@", threads) + log_message + responses + wrapper + adapters + functions + TESTS
 
 
 ALL_TESTS = ("response-wait", "response-received", "startup-receipt", "close-reopen",
              "menu-timeout", "processor-retirement", "retained-client", "open-failure")
 
 def main():
-    parser = argparse.ArgumentParser(description="Bounded corrected libCEC contracts with actual P8 headers; no baseline or mutation controls")
+    parser = argparse.ArgumentParser(description="Bounded corrected libCEC contracts with libCEC 8 headers; no baseline or mutation controls")
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--p8", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)
-    include = out / "include"; include.mkdir(exist_ok=True)
-    link = include / "p8-platform"
-    if not link.exists(): link.symlink_to((args.p8 / "src").resolve(), target_is_directory=True)
+    include = args.source.resolve() / 'src/libcec'
     cpp = out / "cec-lifetime.cpp"; cpp.write_text(generate(args.source.resolve()))
     binary = out / "cec-lifetime"
     command = [os.environ.get("CXX", "c++"), "-std=c++11", "-O0", "-g", "-Wall", "-Wextra",

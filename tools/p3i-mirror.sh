@@ -3,12 +3,14 @@
 # archive cache only for affected packages with a digest pinned in T5.
 set -eo pipefail
 . config/options "$1"
-[[ $PKG_SHA256 =~ ^[[:xdigit:]]{64}$ && $PKG_SOURCE_NAME == "${PKG_URL##*/}" ]] || exit 0
+[[ $PKG_URL == https://* && $PKG_SHA256 =~ ^[[:xdigit:]]{64}$ && $PKG_SOURCE_NAME == "${PKG_URL##*/}" ]] || exit 0
 file=$PKG_SOURCE_NAME
 dir=$SOURCES/$PKG_NAME
 mkdir -p "$dir"
 urls=()
 case "$PKG_URL" in
+  *zlib.net/fossils/*) urls+=("https://github.com/madler/zlib/releases/download/v$PKG_VERSION/$file") ;;
+  *xkeyboard-config*) urls+=("https://mirror.metanet.ch/BLFS/conglomeration/Xorg/$file") ;;
   */individual/*)
     part=${PKG_URL#*/individual/}
     urls+=("https://www.mirrorservice.org/sites/ftp.x.org/pub/individual/$part"

@@ -44,6 +44,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    concurrency:
+      group: t5-${{ github.ref }}-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}
+      cancel-in-progress: false
     outputs:
       id: ${{ steps.reuse.outputs.id || steps.publish.outputs.artifact-id }}
       run: ${{ steps.reuse.outputs.run || github.run_id }}
@@ -87,8 +90,8 @@ jobs:
           case "$STAGE" in
             sdk|llvm) parent=host ;;
             cec|runtime|platform) parent=sdk ;;
-            kodi) parent=platform ;;
-            firmware) parent=kodi ;;
+            drivers|kodi) parent=platform ;;
+            firmware) parent=drivers ;;
             *) exit 2 ;;
           esac
           bash tools/p3i-verify.sh checkpoint "$parent"
@@ -110,6 +113,9 @@ jobs:
           if [[ $STAGE == runtime ]]; then
             tar --zstd --keep-old-files -xf "$payload"
             bash tools/p3i-verify.sh checkpoint llvm
+          elif [[ $STAGE == firmware ]]; then
+            tar --zstd --keep-old-files -xf "$payload"
+            bash tools/p3i-verify.sh checkpoint kodi
           elif [[ $STAGE == kodi ]]; then
             dest=build.CoreELEC-Amlogic-ng.arm-21/.p3i-dovi
             mkdir "$dest"
@@ -165,6 +171,12 @@ jobs:
         run: |
           bash tools/p3i-trim.sh
           bash tools/p3i-verify.sh checkpoint "$STAGE"
+          if [[ $STAGE == kodi ]]; then
+            build=build.CoreELEC-Amlogic-ng.arm-21
+            tar -cf - "$build"/{.p3i-dovi,.stamps/kodi/build_target,install_pkg/kodi-aml-4.9-21.3} |
+              zstd -T2 -2 -o "$RUNNER_TEMP/tree.tar.zst"
+            exit 0
+          fi
           tar --exclude='*/.threads' --exclude='*/.ccache*' --exclude='*/.unpack' \
             -cf - build.CoreELEC-* | zstd -T2 -2 -o "$RUNNER_TEMP/tree.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

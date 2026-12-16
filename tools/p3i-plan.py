@@ -109,4 +109,3 @@ selected = profile if profile in ("cec", "kodi", "llvm") else "firmware"
 (temp / "plan.json").write_bytes((temp / (selected + ".json")).read_bytes())
 with open(os.environ["GITHUB_OUTPUT"], "a") as out:
     print("keys=" + json.dumps(hashes, separators=(",", ":")), file=out)
-    print("matrix=" + json.dumps(["t5", "vsdb"] if profile == "both" else [profile]), file=out)

@@ -41,6 +41,7 @@ case "$1" in
     tools=$PWD/build.CoreELEC-Amlogic-ng.arm-21/toolchain
     case "$2" in
       host|sdk) ;;
+      drivers) test -s build.CoreELEC-*/install_pkg/linux-amlogic-*/.image/Image.lzo ;;
       platform) bash "$0" cec ;;
       llvm)
         targets=$("$tools/bin/llvm-config" --targets-built)
@@ -63,11 +64,12 @@ case "$1" in
     tar -cf target/T5-ARM-components.tar -C "$(echo build.CoreELEC-*/install_pkg)" \
       libcec-8.1.7/usr/lib libcec-8.1.7/usr/bin kodi-aml-4.9-21.3/usr/lib/kodi/kodi.bin
     ( cd target && sha256sum T5-ARM-components.tar > T5-ARM-components.tar.sha256 ) ;;
-  image)
+  kernel|image)
     . tools/p3i-sources.sh
     edid=drivers/amlogic/media/vout/hdmitx/hdmi_tx_20/hdmi_tx_edid.c
     test "$(git -C "$HOME/linux-amlogic-local" rev-parse HEAD)" = "$linux"
     cmp "$HOME/linux-amlogic-local/$edid" build.CoreELEC-*/build/linux-amlogic-*/"$edid"
+    [[ $1 == kernel ]] && exit 0
     installed=$PWD/build.CoreELEC-Amlogic-ng.arm-21/install_pkg
     kodi=$installed/kodi-aml-4.9-21.3/usr/lib/kodi/kodi.bin
     lib=$installed/libcec-8.1.7/usr/lib/libcec.so.8.1.7

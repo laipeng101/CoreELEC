@@ -9,7 +9,7 @@ on:
       profile:
         type: choice
         description: Checks, source audit, ARM package, Kodi, or firmware
-        options: [checks, sources, cec, llvm, kodi, t5, vsdb, both]
+        options: [checks, sources, cec, llvm, drivers, kodi, t5, vsdb, both]
         default: checks
       cold:
         type: boolean
@@ -58,7 +58,6 @@ jobs:
       PROFILE: ${{ inputs.profile || 'checks' }}
     outputs:
       keys: ${{ steps.plan.outputs.keys }}
-      matrix: ${{ steps.plan.outputs.matrix }}
       sources: ${{ steps.input.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -141,7 +140,7 @@ jobs:
       upstream_run: ${{ needs.host.outputs.run }}
   llvm:
     needs: [prepare, host]
-    if: inputs.profile != 'cec'
+    if: inputs.profile != 'cec' && inputs.profile != 'drivers'
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: llvm
@@ -197,19 +196,53 @@ jobs:
       payload: ${{ needs.runtime.outputs.id }}
       payload_run: ${{ needs.runtime.outputs.run }}
       components: ${{ inputs.profile == 'kodi' }}
-  firmware:
-    needs: [prepare, kodi]
-    if: inputs.profile != 'kodi'
-    strategy:
-      fail-fast: false
-      matrix:
-        kernel: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+  drivers_t5:
+    needs: [prepare, platform]
+    if: inputs.profile == 'both' || inputs.profile == 't5' || inputs.profile == 'drivers'
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: drivers
+      variant: t5
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}-t5
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.platform.outputs.id }}
+      upstream_run: ${{ needs.platform.outputs.run }}
+  firmware_t5:
+    needs: [prepare, drivers_t5, kodi]
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: firmware
+      variant: t5
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}
       sources: ${{ needs.prepare.outputs.sources }}
       cold: ${{ inputs.cold }}
-      upstream: ${{ needs.kodi.outputs.id }}
-      upstream_run: ${{ needs.kodi.outputs.run }}
-      variant: ${{ matrix.kernel }}
+      upstream: ${{ needs.drivers_t5.outputs.id }}
+      upstream_run: ${{ needs.drivers_t5.outputs.run }}
+      payload: ${{ needs.kodi.outputs.id }}
+      payload_run: ${{ needs.kodi.outputs.run }}
+  drivers_vsdb:
+    needs: [prepare, platform]
+    if: inputs.profile == 'both' || inputs.profile == 'vsdb' || inputs.profile == 'drivers'
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: drivers
+      variant: vsdb
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}-vsdb
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.platform.outputs.id }}
+      upstream_run: ${{ needs.platform.outputs.run }}
+  firmware_vsdb:
+    needs: [prepare, drivers_vsdb, kodi]
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: firmware
+      variant: vsdb
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.drivers_vsdb.outputs.id }}
+      upstream_run: ${{ needs.drivers_vsdb.outputs.run }}
+      payload: ${{ needs.kodi.outputs.id }}
+      payload_run: ${{ needs.kodi.outputs.run }}

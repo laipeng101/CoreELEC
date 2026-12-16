@@ -15,39 +15,41 @@ transport alive until completed retirement; preserve close/reopen behavior.
 -    CResponse *GetEvent(cec_opcode opcode);
 +    std::shared_ptr<CResponse> GetEvent(cec_opcode opcode);
  
-     P8PLATFORM::CMutex               m_mutex;
+     CMutex                           m_mutex;
 -    std::map<cec_opcode, CResponse*> m_waitingFor;
 +    std::map<cec_opcode, std::shared_ptr<CResponse>> m_waitingFor;
    };
  
    class CCECBusDevice
+
 --- a/src/libcec/devices/CECBusDevice.cpp
 +++ b/src/libcec/devices/CECBusDevice.cpp
-@@ -93,40 +93,40 @@
+@@ -93,44 +93,32 @@
  void CWaitForResponse::Clear()
  {
-   P8PLATFORM::CLockObject lock(m_mutex);
+   CLockObject lock(m_mutex);
 -  for (std::map<cec_opcode, CResponse*>::iterator it = m_waitingFor.begin(); it != m_waitingFor.end(); it++)
-+  for (std::map<cec_opcode, std::shared_ptr<CResponse>>::iterator it = m_waitingFor.begin(); it != m_waitingFor.end(); it++)
-   {
-     it->second->Broadcast();
+-  {
+-    it->second->Broadcast();
 -    delete it->second;
-+    // Wait/Received retain their own response until the call completes.
-   }
+-  }
++  // Concurrent callers retain their response until Wait/Received returns.
++  for (auto& entry : m_waitingFor)
++    entry.second->Broadcast();
    m_waitingFor.clear();
  }
  
  bool CWaitForResponse::Wait(cec_opcode opcode, uint32_t iTimeout)
  {
 -  CResponse *response = GetEvent(opcode);
-+  std::shared_ptr<CResponse> response = GetEvent(opcode);
++  auto response = GetEvent(opcode);
    return response ? response->Wait(iTimeout) : false;
  }
  
  void CWaitForResponse::Received(cec_opcode opcode)
  {
 -  CResponse *response = GetEvent(opcode);
-+  std::shared_ptr<CResponse> response = GetEvent(opcode);
++  auto response = GetEvent(opcode);
    if (response)
      response->Broadcast();
  }
@@ -55,39 +57,46 @@ transport alive until completed retirement; preserve close/reopen behavior.
 -CResponse* CWaitForResponse::GetEvent(cec_opcode opcode)
 -{
 -  CResponse *retVal(NULL);
+-  {
+-    CLockObject lock(m_mutex);
+-    std::map<cec_opcode, CResponse*>::iterator it = m_waitingFor.find(opcode);
+-    if (it != m_waitingFor.end())
+-    {
+-      retVal = it->second;
+-    }
+-    else
+-    {
+-      retVal = new CResponse(opcode);
+-      m_waitingFor[opcode] = retVal;
+-    }
+-    return retVal;
+-  }
 +std::shared_ptr<CResponse> CWaitForResponse::GetEvent(cec_opcode opcode)
 +{
-+  std::shared_ptr<CResponse> retVal;
-   {
-     P8PLATFORM::CLockObject lock(m_mutex);
--    std::map<cec_opcode, CResponse*>::iterator it = m_waitingFor.find(opcode);
-+    std::map<cec_opcode, std::shared_ptr<CResponse>>::iterator it = m_waitingFor.find(opcode);
-     if (it != m_waitingFor.end())
-     {
-       retVal = it->second;
-     }
-     else
-     {
--      retVal = new CResponse(opcode);
-+      retVal = std::make_shared<CResponse>(opcode);
-       m_waitingFor[opcode] = retVal;
-     }
-     return retVal;
++  CLockObject lock(m_mutex);
++  auto& response = m_waitingFor[opcode];
++  if (!response)
++    response = std::make_shared<CResponse>(opcode);
++  return response;
+ }
+ 
+ CCECBusDevice::CCECBusDevice(CCECProcessor *processor, cec_logical_address iLogicalAddress, uint16_t iPhysicalAddress /* = CEC_INVALID_PHYSICAL_ADDRESS */) :
+
 --- a/src/libcec/CECClient.h
 +++ b/src/libcec/CECClient.h
-@@ -175,6 +175,7 @@
-   class CCECClient : private P8PLATFORM::CThread
+@@ -191,6 +191,7 @@
+   class CCECClient : private CThread
    {
      friend class CCECProcessor;
 +    friend class CLibCEC;
  
    public:
      CCECClient(CCECProcessor *processor, const libcec_configuration &configuration);
-@@ -339,6 +340,11 @@
+@@ -374,6 +375,11 @@
       */
-     virtual void OnUnregister(void) { SetRegistered(false); SetInitialised(false); }
+     virtual void OnUnregister(void) { SetRegistered(false); SetInitialised(false); ResetKeypressState(); }
  
-+    // Callback workers must finish before processor/transport state is retired.
++    // Quiesce callbacks before destroying processor or transport state.
 +    bool StartCallbacks(void);
 +    void StopCallbacks(void);
 +    void DetachProcessor(void);
@@ -95,17 +104,19 @@ transport alive until completed retirement; preserve close/reopen behavior.
      /*!
       * @brief Set the registered state of this client.
       * @param bSetTo The new value.
-@@ -460,6 +466,6 @@
-     int32_t                                  m_pressedButtoncount;                /**< the number of times a button released message has been seen for this press. */
-     int32_t                                  m_releasedButtoncount;               /**< the number of times a button pressed message has been seen for this press. */
-     int64_t                                  m_iPreventForwardingPowerOffCommand; /**< prevent forwarding standby commands until this time */
--    P8PLATFORM::SyncedBuffer<CCallbackWrap*> m_callbackCalls;
-+    P8PLATFORM::SyncedBuffer<std::shared_ptr<CCallbackWrap>> m_callbackCalls;
+@@ -518,7 +524,7 @@
+     int64_t                                  m_iLastKeypressTime;                 /**< the timestamp of the last key press forwarded to the client */
+     int64_t                                  m_iLastKeyreleaseTime;               /**< the timestamp of the last key release forwarded to the client, reset on each forwarded press, or 0 if none was forwarded since */
+     cec_keypress                             m_lastKeypress;                      /**< the last key press forwarded to the client */
+-    SyncedBuffer<CCallbackWrap*>             m_callbackCalls;
++    SyncedBuffer<std::shared_ptr<CCallbackWrap>> m_callbackCalls;
    };
  }
+ 
+
 --- a/src/libcec/CECClient.cpp
 +++ b/src/libcec/CECClient.cpp
-@@ -65,20 +65,44 @@
+@@ -70,21 +70,38 @@
    m_configuration.Clear();
    // set the initial configuration
    SetConfiguration(configuration);
@@ -117,28 +128,23 @@ transport alive until completed retirement; preserve close/reopen behavior.
  {
 -  StopThread();
 -  CCallbackWrap* cb;
-+  StopCallbacks();
-+  std::shared_ptr<CCallbackWrap> cb;
-   while (!m_callbackCalls.IsEmpty())
-     if (m_callbackCalls.Pop(cb, 0))
+-  while (!m_callbackCalls.IsEmpty())
+-    if (m_callbackCalls.Pop(cb, 0))
 -      delete cb;
-+      cb.reset();
++  StopCallbacks();
  
    // unregister the client
    if (m_processor && IsRegistered())
      m_processor->UnregisterClient(this);
-+}
+ }
 +
 +bool CCECClient::StartCallbacks(void)
 +{
 +  if (IsRunning())
 +    return true;
 +
-+  // Discard events from the closed connection before admitting a new one.
-+  std::shared_ptr<CCallbackWrap> cb;
-+  while (!m_callbackCalls.IsEmpty())
-+    if (m_callbackCalls.Pop(cb, 0))
-+      cb.reset();
++  // Discard events from the old connection, including shutdown logs.
++  m_callbackCalls.Clear();
 +  return CreateThread();
 +}
 +
@@ -150,11 +156,12 @@ transport alive until completed retirement; preserve close/reopen behavior.
 +void CCECClient::DetachProcessor(void)
 +{
 +  CLockObject lock(m_mutex);
-+  m_processor = NULL;
- }
++  m_processor = nullptr;
++}
  
  bool CCECClient::IsInitialised(void)
-@@ -1579,47 +1603,46 @@
+ {
+@@ -1779,64 +1796,53 @@
  
  void CCECClient::QueueAddCommand(const cec_command& command)
  {
@@ -188,13 +195,15 @@ transport alive until completed retirement; preserve close/reopen behavior.
  
  int CCECClient::QueueMenuStateChanged(const cec_menu_state newState)
  {
--  CCallbackWrap *wrapState = new CCallbackWrap(newState, true);
-+  std::shared_ptr<CCallbackWrap> wrapState = std::make_shared<CCallbackWrap>(newState, true);
-   m_callbackCalls.Push(wrapState);
-   int result(wrapState->Result(1000));
- 
--  delete wrapState;
-   return result;
+-  CCallbackWrap *wrapState = new CCallbackWrap(newState);
+-  m_callbackCalls.Push(wrapState);
+-  int result(wrapState->Result(1000));
+-
+-  if (wrapState->m_keepResult)
+-    delete wrapState;
+-  return result;
++  auto wrapState = std::make_shared<CCallbackWrap>(newState);
++  return m_callbackCalls.Push(wrapState) ? wrapState->Result(1000) : 0;
  }
  
  void CCECClient::QueueSourceActivated(bool bActivated, const cec_logical_address logicalAddress)
@@ -203,31 +212,64 @@ transport alive until completed retirement; preserve close/reopen behavior.
 +  m_callbackCalls.Push(std::make_shared<CCallbackWrap>(bActivated, logicalAddress));
  }
  
+ int CCECClient::QueueCommandHandler(const cec_command& command)
+ {
+-  CCallbackWrap *wrapState = new CCallbackWrap(command, true);
+-  m_callbackCalls.Push(wrapState);
+-  int result(wrapState->Result(1000));
+-
+-  if (wrapState->m_keepResult)
+-    delete wrapState;
+-  return result;
++  auto wrapState = std::make_shared<CCallbackWrap>(command, true);
++  return m_callbackCalls.Push(wrapState) ? wrapState->Result(1000) : 0;
+ }
+ 
  void* CCECClient::Process(void)
  {
 -  CCallbackWrap* cb(NULL);
-+  std::shared_ptr<CCallbackWrap> cb;
    while (!IsStopped())
    {
++    std::shared_ptr<CCallbackWrap> cb;
      if (m_callbackCalls.Pop(cb, 500))
-@@ -1653,12 +1676,11 @@
+     {
+-      bool keepResult = cb->m_keepResult;
+       try
+       {
+         switch (cb->m_type)
+@@ -1857,26 +1863,21 @@
+           CallbackConfigurationChanged(cb->m_config);
+           break;
+         case CCallbackWrap::CEC_CB_MENU_STATE:
+-          keepResult = cb->Report(CallbackMenuStateChanged(cb->m_menuState));
++          cb->Report(CallbackMenuStateChanged(cb->m_menuState));
+           break;
+         case CCallbackWrap::CEC_CB_SOURCE_ACTIVATED:
+           CallbackSourceActivated(cb->m_bActivated, cb->m_logicalAddress);
+           break;
+         case CCallbackWrap::CEC_CB_COMMAND_HANDLER:
+-          keepResult = cb->Report(CallbackCommandHandler(cb->m_command));
+-          if (!keepResult)
++          if (!cb->Report(CallbackCommandHandler(cb->m_command)))
+             LIB_CEC->AddLog(CEC_LOG_WARNING, "Command callback timeout occurred !");
+ 	  break;
+         default:
            break;
          }
- 
--        if (!cb->m_keepResult)
+-
+-        if (!keepResult)
 -          delete cb;
-+        cb.reset();
        } catch (...)
        {
           // don't log a warning but let the app deal with this
 -         delete cb;
-+         cb.reset();
        }
      }
    }
+
 --- a/src/libcec/LibCEC.cpp
 +++ b/src/libcec/LibCEC.cpp
-@@ -60,17 +60,12 @@
+@@ -59,17 +59,12 @@
  
  CLibCEC::~CLibCEC(void)
  {
@@ -235,29 +277,38 @@ transport alive until completed retirement; preserve close/reopen behavior.
 -  if (m_cec && m_cec->IsRunning())
 -    m_cec->UnregisterClients();
 -
-+  Close();
-+  for (std::vector<CECClientPtr>::iterator it = m_clients.begin(); it != m_clients.end(); ++it)
-+    (*it)->DetachProcessor();
-   m_clients.clear();
+-  m_clients.clear();
 -
 -  // delete the adapter connection
-+  m_client.reset();
-   SAFE_DELETE(m_cec);
+-  SafeDelete(m_cec);
 -
 -  // delete active client
 -  m_client.reset();
++  Close();
++  for (auto& client : m_clients)
++    client->DetachProcessor();
++  m_clients.clear();
++  m_client.reset();
++  SafeDelete(m_cec);
  }
  
  bool CLibCEC::Open(const char *strPort, uint32_t iTimeoutMs /* = CEC_DEFAULT_CONNECT_TIMEOUT */)
-@@ -78,10 +73,22 @@
-   if (!m_cec || !strPort)
+@@ -78,6 +73,7 @@
      return false;
  
-+  // Close without a processor lock before restarting callback/transport workers.
+   CLockObject lock(m_mutex);
 +  Close();
-+  for (std::vector<CECClientPtr>::iterator it = m_clients.begin(); it != m_clients.end(); ++it)
+ 
+   // no port given: open the first adapter that can be opened. an adapter that
+   // another process is using cannot be opened a second time - the serial port is
+@@ -128,10 +124,21 @@
+ 
+ bool CLibCEC::OpenPort(const char *strPort, uint32_t iTimeoutMs)
+ {
++  // Each attempt needs its own workers, including a retry by OpenFirstAdapter.
++  for (auto& client : m_clients)
 +  {
-+    if (!(*it)->StartCallbacks())
++    if (!client->StartCallbacks())
 +    {
 +      Close();
 +      return false;
@@ -272,39 +323,41 @@ transport alive until completed retirement; preserve close/reopen behavior.
      return false;
    }
  
-@@ -91,6 +98,7 @@
-     if (!m_cec->RegisterClient(*it))
-     {
+@@ -143,7 +150,7 @@
        AddLog(CEC_LOG_ERROR, "failed to register a CEC client");
+       // don't leave a connection open that the caller is being told it doesn't
+       // have, and that the next adapter to be tried would have to close first
+-      m_cec->Close();
 +      Close();
        return false;
      }
    }
-@@ -103,10 +111,9 @@
-   if (!m_cec)
-     return;
+@@ -158,10 +165,9 @@
+ 
+   CLockObject lock(m_mutex);
  
 -  // unregister all clients
 -  m_cec->UnregisterClients();
 -
 -  // close the connection
-+  // Keep transport and responses alive until all callback re-entry has finished.
-+  for (std::vector<CECClientPtr>::iterator it = m_clients.begin(); it != m_clients.end(); ++it)
-+    (*it)->StopCallbacks();
++  // Let callbacks finish re-entering the live processor before its Close().
++  for (auto& client : m_clients)
++    client->StopCallbacks();
    m_cec->Close();
  }
  
+
 --- a/src/libcec/CECProcessor.cpp
 +++ b/src/libcec/CECProcessor.cpp
-@@ -103,7 +103,6 @@
+@@ -102,7 +102,6 @@
  CCECProcessor::~CCECProcessor(void)
  {
    m_bStallCommunication = false;
--  SAFE_DELETE(m_addrAllocator);
+-  SafeDelete(m_addrAllocator);
    Close();
-   SAFE_DELETE(m_busDevices);
+   SafeDelete(m_busDevices);
  }
-@@ -130,16 +129,19 @@
+@@ -129,16 +128,18 @@
  
  void CCECProcessor::Close(void)
  {
@@ -312,8 +365,8 @@ transport alive until completed retirement; preserve close/reopen behavior.
 -  SetCECInitialised(false);
 -
 -  // stop the processor
--  SAFE_DELETE(m_connCheck);
-+  // Stop producers before resetting their clients or deleting native state.
+-  SafeDelete(m_connCheck);
++  // Drain producers before resetting clients or retiring the transport.
    StopThread(-1);
    m_inBuffer.Broadcast();
 -  StopThread();
@@ -322,13 +375,12 @@ transport alive until completed retirement; preserve close/reopen behavior.
 +  StopThread(0);
 +  if (m_connCheck)
 +    m_connCheck->StopThread(0);
-+  SAFE_DELETE(m_connCheck);
++  SafeDelete(m_connCheck);
 +  if (m_addrAllocator)
 +    m_addrAllocator->StopThread(0);
-+  SAFE_DELETE(m_addrAllocator);
++  SafeDelete(m_addrAllocator);
 +
 +  SetCECInitialised(false);
-+
    CLockObject lock(m_mutex);
-   SAFE_DELETE(m_communication);
+   SafeDelete(m_communication);
  }

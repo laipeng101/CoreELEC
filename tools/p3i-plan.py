@@ -50,7 +50,9 @@ for stage, goals in plans.items():
     names = {p.split(":")[0] for row in rows for p in [row["name"], *row["unpacks"]]}
     if stage == "firmware" and not {"libcec", "libdovi", "kodi", "linux"} <= names:
         raise SystemExit("Missing required packages from the image plan")
-    if stage != "cec":
+    if stage == "cec":
+        names |= sdk_names
+    else:
         inherited |= names
         names = inherited
     digest = hashlib.sha256(b"noble-x64-armv8a-hardfloat-v1")
@@ -59,6 +61,8 @@ for stage, goals in plans.items():
             digest.update(name.encode() + b"\0" + tracked[name])
     if stage in ("kodi", "firmware"):
         digest.update(tracked["tools/p3i-extras.sh"])
+    if stage == "sdk":
+        sdk_names = names.copy()
     hashes[stage] = digest.hexdigest()[:32]
     print(stage, len(rows), hashes[stage])
 

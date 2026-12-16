@@ -18,6 +18,7 @@ esac
 bash tools/p3i-verify.sh compiler
 case "$STAGE" in
   llvm)
+    export LD_LIBRARY_PATH="$PWD/$build/toolchain/lib"
     targets=$("$build/toolchain/bin/llvm-config" --targets-built)
     echo "LLVM targets $targets"
     [[ " $targets " == *" ARM "* && " $targets " == *" X86 "* ]] ;;
@@ -29,7 +30,8 @@ case "$STAGE" in
   cec)
     bash tools/p3i-verify.sh cec
     mkdir -p target
-    tar -C "$build/install_pkg" -cf target/T5-arm-libcec.tar libcec-8.1.7/usr ;;
+    tar -C "$build/install_pkg" -cf target/T5-arm-libcec.tar libcec-8.1.7/usr
+    ( cd target && sha256sum T5-arm-libcec.tar > T5-arm-libcec.tar.sha256 ) ;;
   kodi) bash tools/p3i-verify.sh kodi ;;
   firmware) bash tools/p3i-verify.sh image ;;
 esac

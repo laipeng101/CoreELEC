@@ -1,61 +1,186 @@
 name: P3i T5 · ARM libCEC 8
+run-name: P3i T5 · ${{ inputs.profile || 'checks' }} · ${{ github.ref_name }}
 on:
   push:
     branches: [p3i-t5-libcec8]
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        description: Checks, source audit, ARM package, Kodi, or firmware
+        options: [checks, sources, cec, kodi, t5, vsdb, both]
+        default: checks
+      cold:
+        type: boolean
+        description: Ignore previous checkpoints and compiler caches
+        default: false
 permissions:
   contents: read
-
-env:
-  PROJECT: Amlogic-ce
-  DEVICE: Amlogic-ng
-  ARCH: arm
-  CCACHE_DISABLE: '1'
-  CONCURRENCY_MAKE_LEVEL: '4'
-  THREADCOUNT: '3'
-  MTIMMEDIATE: 'no'
-  MTCOLORS: never
-  BUILDER_NAME: p3i-cec8
-  IMAGE_SUFFIX: libcec8
-  LC_ALL: C.UTF-8
+  actions: read
+concurrency:
+  group: p3i-${{ github.ref }}-${{ github.event_name == 'push' && 'checks' || inputs.profile }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: bash tools/p3i-lint.sh
-  t5:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Exercise both pinned HDMI EDID parsers
+      - name: Check workflows and build scripts
+        run: |
+          bash tools/p3i-lint.sh
+          python3 -m py_compile tools/p3i-plan.py
+      - name: Compare T5 and VSDB address parsing
         run: bash tools/p3i-test-edid.sh
+  cec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [compile, addresses, lifetime, power]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: matrix.test == 'compile'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install --no-upgrade -y --no-install-recommends libudev-dev
+      - run: bash tools/p3i-test-cec.sh "${{ matrix.test }}"
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      PROFILE: ${{ inputs.profile || 'checks' }}
+    outputs:
+      keys: ${{ steps.plan.outputs.keys }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      sources: ${{ steps.input.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: bash tools/p3i-env.sh
-      - name: Verify host flags, source pins and package fingerprints
-        env:
-          PROFILE: both
-          KERNEL_VARIANT: vsdb
+      - name: Validate host flags and graph
+        id: plan
         run: |
           bash tools/p3i-runner.sh
           python3 tools/p3i-plan.py
-          bash tools/p3i-sources.sh
-          git grep -n -E -- '-m(arch|tune)=native|target-cpu=native' -- 'config/*' 'packages/**/package.mk' 'projects/Amlogic-ce/**/package.mk' || true
-      - name: Verify the three required Kodi add-ons and DVD archives
-        run: bash tools/p3i-extras.sh
-      - name: Apply the real T5 patches
+          if git grep -n -F 'libcec.so.6' -- 'projects/**/kodi-config'; then exit 1; fi
+      - name: Check external source pins and patches
         run: |
+          bash tools/p3i-sources.sh
           ./scripts/unpack libcec
           ./scripts/unpack kodi
           ./scripts/unpack linux
           grep -F iButtonRepeatDelayMs build.*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
-      - uses: actions/upload-artifact@v6
+      - name: Fetch pinned add-ons and DVD sources
+        if: env.PROFILE != 'checks' && env.PROFILE != 'cec'
+        run: bash tools/p3i-extras.sh
+      - name: Fetch planned packages with T5 checksum checks
+        if: env.PROFILE != 'checks'
+        run: bash tools/p3i-prefetch.sh
+      - name: Prepare immutable inputs
+        if: env.PROFILE != 'checks' && env.PROFILE != 'sources'
+        run: |
+          tar -cf - sources | zstd -T2 -2 -o "$RUNNER_TEMP/sources.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: input
+        if: env.PROFILE != 'checks' && env.PROFILE != 'sources'
         with:
-          name: T5-plans
-          path: ${{ runner.temp }}/plan.json
-          retention-days: 2
+          name: inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sources.tar.zst
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.plan.outcome == 'success'
+        with:
+          name: dependency-plans-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/firmware.txt
+            ${{ runner.temp }}/packages
+          retention-days: 5
+      - name: Collect failed package diagnostics
+        if: failure()
+        run: bash tools/p3i-diagnostics.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: logs-${{ github.job }}-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diagnostics/
+          retention-days: 5
+          if-no-files-found: warn
+  sdk:
+    needs: [prepare, lint, cec]
+    if: github.event_name == 'workflow_dispatch' && inputs.profile != 'checks' && inputs.profile != 'sources'
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: sdk
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).sdk }}
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+  cec_arm:
+    needs: [prepare, sdk]
+    if: inputs.profile == 'cec'
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: cec
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).cec }}
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.sdk.outputs.id }}
+      upstream_run: ${{ needs.sdk.outputs.run }}
+  llvm:
+    needs: [prepare, sdk]
+    if: inputs.profile != 'cec'
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: llvm
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).llvm }}
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.sdk.outputs.id }}
+      upstream_run: ${{ needs.sdk.outputs.run }}
+  runtime:
+    needs: [prepare, llvm]
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: runtime
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).runtime }}
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.llvm.outputs.id }}
+      upstream_run: ${{ needs.llvm.outputs.run }}
+  kodi:
+    needs: [prepare, runtime]
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: kodi
+      components: ${{ inputs.profile == 'kodi' }}
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).kodi }}
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.runtime.outputs.id }}
+      upstream_run: ${{ needs.runtime.outputs.run }}
+  firmware:
+    needs: [prepare, kodi]
+    if: inputs.profile != 'kodi'
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    uses: ./.github/workflows/p3i-stage.yml
+    with:
+      stage: firmware
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}
+      sources: ${{ needs.prepare.outputs.sources }}
+      cold: ${{ inputs.cold }}
+      upstream: ${{ needs.kodi.outputs.id }}
+      upstream_run: ${{ needs.kodi.outputs.run }}
+      variant: ${{ matrix.kernel }}

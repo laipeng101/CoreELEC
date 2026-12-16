@@ -1,0 +1,151 @@
+name: T5 build stage
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: string
+        required: true
+      fingerprint:
+        type: string
+        required: true
+      upstream:
+        type: string
+        default: ''
+      upstream_run:
+        type: string
+        default: ''
+      sources:
+        type: string
+        required: true
+      variant:
+        type: string
+        default: t5
+      components:
+        type: boolean
+        default: false
+      cold:
+        type: boolean
+        default: false
+    outputs:
+      id:
+        value: ${{ jobs.build.outputs.id }}
+      run:
+        value: ${{ jobs.build.outputs.run }}
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    outputs:
+      id: ${{ steps.reuse.outputs.id || steps.publish.outputs.artifact-id }}
+      run: ${{ steps.reuse.outputs.run || github.run_id }}
+    env:
+      STAGE: ${{ inputs.stage }}
+      KERNEL_VARIANT: ${{ inputs.variant }}
+      CHECKPOINT: t5-${{ inputs.stage }}-${{ inputs.fingerprint }}
+      COLD: ${{ inputs.cold }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash tools/p3i-env.sh
+      - name: Find a verified checkpoint for these inputs
+        id: reuse
+        if: "!inputs.components"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/p3i-lookup.sh
+      - name: Record checkpoint reuse
+        if: steps.reuse.outputs.id
+        run: echo "[$CHECKPOINT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ steps.reuse.outputs.run }}/artifacts/${{ steps.reuse.outputs.id }})" >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare host
+        if: "!steps.reuse.outputs.id"
+        run: bash tools/p3i-runner.sh
+      - name: Restore exact upstream build tree
+        if: "!steps.reuse.outputs.id && inputs.upstream != ''"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.upstream_run }}
+          artifact-ids: ${{ inputs.upstream }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/checkpoint
+      - name: Exercise the restored host and cross-compilers
+        if: "!steps.reuse.outputs.id && inputs.upstream != ''"
+        run: |
+          tar --zstd -xf "$RUNNER_TEMP/checkpoint/tree.tar.zst"
+          rm "$RUNNER_TEMP/checkpoint/tree.tar.zst"
+          bash tools/p3i-verify.sh compiler
+      - name: Download validated sources
+        if: "!steps.reuse.outputs.id"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ inputs.sources }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/input
+      - name: Restore sources and select the kernel
+        if: "!steps.reuse.outputs.id"
+        run: |
+          tar --zstd -xf "$RUNNER_TEMP/input/sources.tar.zst"
+          rm "$RUNNER_TEMP/input/sources.tar.zst"
+          bash tools/p3i-sources.sh kernel
+          df -h .
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: "!steps.reuse.outputs.id && !inputs.cold"
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}-
+          restore-keys: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-
+      - name: Build and verify
+        id: compile
+        if: "!steps.reuse.outputs.id"
+        run: timeout --kill-after=2m 305m bash tools/p3i-stage.sh
+      - name: Summarize compiler cache
+        if: "!cancelled() && steps.compile.outcome != 'skipped'"
+        run: |
+          if [[ -x build.CoreELEC-Amlogic-ng.arm-21/toolchain/bin/ccache ]]; then
+            build.CoreELEC-Amlogic-ng.arm-21/toolchain/bin/ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: "!cancelled() && (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure') && !inputs.cold"
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Package validated build state
+        if: "!steps.reuse.outputs.id && inputs.stage != 'firmware' && inputs.stage != 'cec'"
+        run: |
+          bash tools/p3i-trim.sh
+          bash tools/p3i-verify.sh compiler
+          tar --exclude='*/.threads' --exclude='*/.ccache*' --exclude='*/.unpack' \
+            -cf - build.CoreELEC-* | zstd -T2 -2 -o "$RUNNER_TEMP/tree.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: publish
+        if: "!steps.reuse.outputs.id && inputs.stage != 'firmware' && inputs.stage != 'cec'"
+        with:
+          name: ${{ env.CHECKPOINT }}
+          path: ${{ runner.temp }}/tree.tar.zst
+          retention-days: 5
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: "!steps.reuse.outputs.id && (inputs.stage == 'firmware' || inputs.stage == 'cec' || inputs.stage == 'kodi')"
+        with:
+          name: P3i-T5-ng-arm-libCEC8-${{ inputs.stage }}-${{ inputs.variant }}-${{ github.run_attempt }}
+          path: target/*.tar*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Collect failed package diagnostics
+        if: failure()
+        run: bash tools/p3i-diagnostics.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: logs-${{ env.STAGE }}-${{ env.KERNEL_VARIANT }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diagnostics/
+          retention-days: 5
+          if-no-files-found: warn

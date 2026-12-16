@@ -22,11 +22,13 @@ check_kodi() {
 case "$1" in
   compiler)
     bin=(build.CoreELEC-*/toolchain/bin)
+    export PATH="$PWD/$bin:$PATH"
     run_probe() {
       echo 'int main() { return 0; }' | "$1" -x "$2" - -o "$RUNNER_TEMP/probe"
       readelf -h "$RUNNER_TEMP/probe" | grep "Machine:.*$3"
     }
     run_probe "$bin"/host-gcc c X86-64
+    run_probe "$bin"/host-g++ c++ X86-64
     run_probe "$bin"/arm*-libreelec-linux-gnueabihf-gcc c ' ARM$'
     run_probe "$bin"/arm*-libreelec-linux-gnueabihf-g++ c++ ' ARM$' ;;
   cec) check_lib build.CoreELEC-*/install_pkg/libcec-* ;;

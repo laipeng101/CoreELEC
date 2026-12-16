@@ -39,7 +39,11 @@ jobs:
       - name: Bootstrap T5 toolchain
         if: steps.sdk.outputs.cache-hit != 'true'
         id: bootstrap
-        run: timeout 315m ./scripts/build_mt toolchain
+        run: |
+          # linux:host provides headers for the libc bootstrap.
+          bash tools/p3i-sources.sh
+          timeout 315m ./scripts/build_mt toolchain
+          bash tools/p3i-trim.sh
       - name: Show diagnostics
         if: failure()
         run: bash tools/p3i-runner.sh logs

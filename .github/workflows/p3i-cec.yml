@@ -82,8 +82,10 @@ jobs:
           bash tools/p3i-sources.sh
           patch --dry-run --batch --fuzz=0 -d sources/kodi/xbmc-local -p1 < projects/Amlogic-ce/packages/mediacenter/kodi/patches/kodi-001-libcec8-repeat-delay.patch
           ./scripts/pkgjson | ./scripts/genbuildplan.py --show-wants --with-json "$RUNNER_TEMP/plan.json" --build image > "$RUNNER_TEMP/plan"
-          grep -E 'kodi:target|libcec:target|libdovi:target' "$RUNNER_TEMP/plan" || head -20 "$RUNNER_TEMP/plan"
-          git grep -n -E 'libcec\.so\.6|libcec\.so\.4' -- projects packages || true
+          for package in kodi libcec libdovi; do
+            grep -E "^(build|install) +$package +" "$RUNNER_TEMP/plan"
+          done
+          if git grep -n -F 'libcec.so.6' -- 'projects/**/kodi-config'; then exit 1; fi
   runtime:
     runs-on: ubuntu-24.04
     timeout-minutes: 355

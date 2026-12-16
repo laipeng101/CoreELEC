@@ -44,7 +44,8 @@ case "$1" in
     grep -F 'COREELEC_ARCH="Amlogic-ng.arm"' root/etc/os-release
     check_lib root
     check_kodi root
-    readelf -d root/usr/bin/cec-client | grep -F '[libcec.so.8]'
+    # The command-line client uses cecloader.h and dlopen, unlike Kodi.
+    strings root/usr/bin/cec-client | grep -Fx 'libcec.so.8'
     test -f root/usr/lib/kodi/kodi-config
     if grep -F 'libcec.so.6' root/usr/lib/kodi/kodi-config; then exit 1; fi ;;
   *) exit 2 ;;

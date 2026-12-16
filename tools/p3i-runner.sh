@@ -7,6 +7,10 @@ if [[ ${1:-} == logs ]]; then
   exit 0
 fi
 
+# GitHub may schedule consecutive jobs on different CPU generations.
+lscpu | grep -E 'Architecture:|Model name:'
+sed -i 's/^HOST_CFLAGS="-march=native /HOST_CFLAGS="-march=x86-64 /' config/optimize
+grep -F 'HOST_CFLAGS="-march=x86-64 ' config/optimize
 sudo apt-get -o Acquire::Retries=3 update -qq
 sudo apt-get install -y --no-install-recommends bc gawk gperf patchutils lzop rdfind zstd libncurses-dev libjson-perl libparse-yapp-perl libxml-parser-perl xfonts-utils xsltproc default-jre-headless build-essential rpcsvc-proto unzip zip rsync squashfs-tools
 df -h .

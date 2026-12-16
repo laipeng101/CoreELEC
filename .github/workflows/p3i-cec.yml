@@ -34,8 +34,8 @@ jobs:
         id: sdk
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-gcc-v1
-          restore-keys: p3i-ng-3410910-partial-
+          key: p3i-ng-3410910-portable-gcc-v1
+          restore-keys: p3i-ng-3410910-portable-partial-
       - name: Bootstrap T5 toolchain
         if: steps.sdk.outputs.cache-hit != 'true'
         id: bootstrap
@@ -43,6 +43,7 @@ jobs:
           # linux:host provides headers for the libc bootstrap.
           bash tools/p3i-sources.sh
           timeout 315m ./scripts/build_mt toolchain
+          bash tools/p3i-verify.sh compiler
           bash tools/p3i-trim.sh
       - name: Show diagnostics
         if: failure()
@@ -51,12 +52,12 @@ jobs:
         if: "!cancelled() && steps.bootstrap.outcome == 'success'"
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-gcc-v1
+          key: p3i-ng-3410910-portable-gcc-v1
       - uses: actions/cache/save@v5
         if: "failure() && steps.bootstrap.outcome == 'failure'"
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-partial-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-portable-partial-${{ github.run_id }}-${{ github.run_attempt }}
   cec:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -108,15 +109,16 @@ jobs:
       - uses: actions/cache/restore@v5
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-runtime-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-portable-runtime-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            p3i-ng-3410910-runtime-v1-
-            p3i-ng-3410910-gcc-v1
+            p3i-ng-3410910-portable-runtime-v1-
+            p3i-ng-3410910-portable-gcc-v1
           fail-on-cache-miss: true
       - name: Build runtime
         id: build
         run: |
           df -h .
+          bash tools/p3i-verify.sh compiler
           timeout 315m ./scripts/build_mt libcec libdovi
           bash tools/p3i-verify.sh cec
       - name: Show diagnostics
@@ -129,7 +131,7 @@ jobs:
         if: "!cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')"
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-runtime-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-portable-runtime-v1-${{ github.run_id }}-${{ github.run_attempt }}
   kodi:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -146,15 +148,16 @@ jobs:
       - uses: actions/cache/restore@v5
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-kodi-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-portable-kodi-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            p3i-ng-3410910-kodi-v1-
-            p3i-ng-3410910-runtime-v1-
+            p3i-ng-3410910-portable-kodi-v1-
+            p3i-ng-3410910-portable-runtime-v1-
           fail-on-cache-miss: true
       - name: Build kodi
         id: build
         run: |
           df -h .
+          bash tools/p3i-verify.sh compiler
           timeout 315m ./scripts/build_mt kodi
           bash tools/p3i-verify.sh kodi
       - uses: actions/upload-artifact@v6
@@ -173,7 +176,7 @@ jobs:
         if: "!cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')"
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-kodi-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-portable-kodi-v1-${{ github.run_id }}-${{ github.run_attempt }}
   firmware:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -198,15 +201,16 @@ jobs:
       - uses: actions/cache/restore@v5
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-portable-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            p3i-ng-3410910-firmware-${{ matrix.kernel }}-v1-
-            p3i-ng-3410910-kodi-v1-
+            p3i-ng-3410910-portable-firmware-${{ matrix.kernel }}-v1-
+            p3i-ng-3410910-portable-kodi-v1-
           fail-on-cache-miss: true
       - name: Build firmware
         id: build
         run: |
           df -h .
+          bash tools/p3i-verify.sh compiler
           # A file:// checkout alone does not invalidate T5 kernel stamps.
           if [[ $KERNEL_VARIANT == vsdb ]]; then ./scripts/clean linux; fi
           timeout 315m make release
@@ -228,4 +232,4 @@ jobs:
         if: failure() && steps.build.outcome == 'failure'
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-portable-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}

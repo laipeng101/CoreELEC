@@ -10,6 +10,10 @@ for pkg in gcc binutils cmake llvm rust; do
     grep -qx "INFO_PKG_NAME=\"$pkg\"" "$src/.libreelec-package" || continue
     if [[ $pkg == rust ]]; then
       rm -rf "$src/build" "$src/rust-snapshot"
+    elif [[ $pkg == gcc ]]; then
+      # gcc:target and gcc:init copy shared runtime libraries from this directory.
+      find "$src/.x86_64-linux-gnu" -type f -name '*.o' -delete
+      rm -rf "$src"/.x86_64-linux-gnu-bootstrap
     else
       rm -rf "$src"/.x86_64-linux-gnu "$src"/.x86_64-linux-gnu-bootstrap
     fi

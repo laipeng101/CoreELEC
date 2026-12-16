@@ -17,6 +17,24 @@ It's directly forked off of [U3k B11](https://github.com/CE-Repo/xbmc/releases/t
 
 p3i builds like stock CoreELEC, with two things you need to get right: the build target variables, and the local source checkouts the core packages build from.
 
+### T5 with libCEC 8
+
+The `p3i-t5-libcec8` branch targets the 32-bit Amlogic-ng userspace.
+[Source pins](tools/p3i-sources.sh) follow [P3i T5](https://github.com/pannal/CoreELEC/releases/tag/T5).
+The package and AOCEC physical address fixes come from
+[CoreELEC 22](https://github.com/CoreELEC/CoreELEC/tree/9dcaafaf076ceb5764ef588e84f8c3a6015d871c).
+Kodi keeps the existing held-key delay setting. The library is now linked
+directly via `libcec.so.8`. Do not mix Kodi and libCEC from different builds.
+
+[GitHub Actions](.github/workflows/p3i-cec.yml) tests the library, builds the
+cross-toolchain, runtime and Kodi, then checks the update tar on a hosted runner.
+Use the **P3i-T5-ng-arm-libCEC8-update** artifact for the system update and
+verify the enclosed SHA-256. **T5-arm-components** is for inspecting binaries
+only. The host tests simulate the bus. Confirm TV input switching, rapid presses,
+hold/release, power, standby and reconnect on the actual HDMI chain before
+relying on the image. Build caches are scoped to this T5 base. Invalidate
+downstream caches when changing the compiler, dependency ABI or source pins.
+
 ### PROJECT, DEVICE and ARCH
 
 The build system picks its target from environment variables. **With nothing set it defaults to `PROJECT=Amlogic-ce`, `DEVICE=Amlogic-ne`, `ARCH=aarch64`**, so a bare `make` builds Amlogic-ne, not the Amlogic-ng (arm) images p3i primarily targets (S922X devices like the Ugoos AM6b+).

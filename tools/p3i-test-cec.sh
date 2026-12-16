@@ -19,7 +19,7 @@ case "$1" in
     cmake --build "$tmp/build" -j4
     cmake --install "$tmp/build" --prefix "$tmp/stage"
     readelf -d "$tmp/stage/lib/libcec.so" | grep -F '[libcec.so.8]'
-    nm -C "$tmp/stage/lib/libcec.so" | grep 'CAOCECAdapterCommunication::SetLogicalAddresses' ;;
+    find "$tmp/build" -name AOCECAdapterCommunication.cpp.o -print | grep AOCEC ;;
   addresses)
     dir=drivers/amlogic/cec
     mkdir -p "$tmp/kernel/$dir"

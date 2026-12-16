@@ -1,0 +1,19 @@
+#!/bin/bash
+# Keep the sysroot, installed packages, stamps, cargo_home and unfinished work.
+# Compiler build trees would otherwise dominate the next runner's cache.
+set -eu
+cd build.CoreELEC-Amlogic-ng.arm-21
+for pkg in gcc binutils cmake llvm rust; do
+  [[ -f .stamps/$pkg/build_host ]] || continue
+  for src in build/"$pkg"-*; do
+    [[ -f $src/.libreelec-package ]] || continue
+    grep -qx "INFO_PKG_NAME=\"$pkg\"" "$src/.libreelec-package" || continue
+    if [[ $pkg == rust ]]; then
+      rm -rf "$src/build" "$src/rust-snapshot"
+    else
+      rm -rf "$src"/.x86_64-linux-gnu "$src"/.x86_64-linux-gnu-bootstrap
+    fi
+  done
+done
+du -sh . toolchain || true
+df -h .

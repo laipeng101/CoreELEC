@@ -31,6 +31,11 @@ case "$1" in
       libcec-8.1.7/usr/lib libcec-8.1.7/usr/bin kodi-aml-4.9-21.3/usr/lib/kodi/kodi.bin
     ( cd target && sha256sum T5-ARM-components.tar > T5-ARM-components.tar.sha256 ) ;;
   image)
+    . tools/p3i-sources.sh
+    edid=drivers/amlogic/media/vout/hdmitx/hdmi_tx_20/hdmi_tx_edid.c
+    test "$(git -C "$HOME/linux-amlogic-local" rev-parse HEAD)" = "$linux"
+    cmp "$HOME/linux-amlogic-local/$edid" build.CoreELEC-*/build/linux-amlogic-*/"$edid"
+    sha256sum build.CoreELEC-*/install_pkg/{kodi-aml-*/usr/lib/kodi/kodi.bin,libcec-*/usr/lib/libcec.so.8.1.7}
     cd target
     set -- CoreELEC-*.tar
     test "$#" = 1
@@ -42,6 +47,7 @@ case "$1" in
     unsquashfs -no-progress -d root target/SYSTEM etc/os-release usr/lib/kodi usr/lib/libcec.so\* usr/bin/cec-client\*
     grep -F "BUILD_ID=\"$GITHUB_SHA\"" root/etc/os-release
     grep -F 'COREELEC_ARCH="Amlogic-ng.arm"' root/etc/os-release
+    grep -F "BUILDER_NAME=\"$BUILDER_NAME\"" root/etc/os-release
     check_lib root
     check_kodi root
     # The command-line client uses cecloader.h and dlopen, unlike Kodi.

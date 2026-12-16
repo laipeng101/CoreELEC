@@ -28,8 +28,12 @@ directly via `libcec.so.8`. Do not mix Kodi and libCEC from different builds.
 
 [GitHub Actions](.github/workflows/p3i-cec.yml) tests the library, builds the
 cross-toolchain, runtime and Kodi, then checks the update tar on a hosted runner.
-Use the **P3i-T5-ng-arm-libCEC8-update** artifact for the system update and
-verify the enclosed SHA-256. **T5-arm-components** is for inspecting binaries
+The two update artifacts share one build of Kodi and libCEC. The
+**libCEC8-t5-update** variant keeps the T5 kernel. **libCEC8-vsdb-update**
+adds only the [upstream HDMI VSDB correction](https://github.com/pannal/linux-amlogic/commit/6e26178e55e887296d14a9150cfb8a29caa47872).
+Compare the source physical address from `edid-decode`, the address in
+`/sys/class/aocec/wake_config` and the CEC Report Physical Address frame.
+Check the enclosed SHA-256 before installing. **T5-arm-components** is for inspecting binaries
 only. The host tests simulate the bus. Confirm TV input switching, rapid presses,
 hold/release, power, standby and reconnect on the actual HDMI chain before
 relying on the image. Build caches are scoped to this T5 base. Invalidate

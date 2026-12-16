@@ -76,6 +76,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Exercise both pinned HDMI EDID parsers
+        run: bash tools/p3i-test-edid.sh
       - name: Verify source checkouts and T5 build graph
         run: |
           bash tools/p3i-runner.sh
@@ -172,7 +174,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     needs: [kodi]
-    concurrency: t5-arm-firmware
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: [t5, vsdb]
+    concurrency: t5-arm-firmware-${{ matrix.kernel }}
+    env:
+      KERNEL_VARIANT: ${{ matrix.kernel }}
+      IMAGE_SUFFIX: libcec8-${{ matrix.kernel }}
+      BUILDER_NAME: p3i-cec8-${{ matrix.kernel }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -184,20 +194,22 @@ jobs:
       - uses: actions/cache/restore@v5
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-firmware-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            p3i-ng-3410910-firmware-v1-
+            p3i-ng-3410910-firmware-${{ matrix.kernel }}-v1-
             p3i-ng-3410910-kodi-v1-
           fail-on-cache-miss: true
       - name: Build firmware
         id: build
         run: |
           df -h .
+          # A file:// checkout alone does not invalidate T5 kernel stamps.
+          if [[ $KERNEL_VARIANT == vsdb ]]; then ./scripts/clean linux; fi
           timeout 315m make release
           bash tools/p3i-verify.sh image
       - uses: actions/upload-artifact@v6
         with:
-          name: P3i-T5-ng-arm-libCEC8-update
+          name: P3i-T5-ng-arm-libCEC8-${{ matrix.kernel }}-update
           path: target/CoreELEC-*.tar*
           if-no-files-found: error
           retention-days: 14
@@ -212,4 +224,4 @@ jobs:
         if: failure() && steps.build.outcome == 'failure'
         with:
           path: build.CoreELEC-*
-          key: p3i-ng-3410910-firmware-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: p3i-ng-3410910-firmware-${{ matrix.kernel }}-v1-${{ github.run_id }}-${{ github.run_attempt }}

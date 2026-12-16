@@ -4,10 +4,11 @@
 
 PKG_NAME="wireguard-linux-compat"
 PKG_VERSION="1.0.20220627"
-PKG_SHA256="19b181e5c7d2260c23ecad4ad324425fd8e88200d97a885a2c7d4bd26cd61461"
+# https://lists.zx2c4.com/pipermail/wireguard/2022-June/007660.html
+PKG_SHA256="362d412693c8fe82de00283435818d5c5def7f15e2433a07a9fe99d0518f63c0"
 PKG_LICENSE="GPLv2"
 PKG_SITE="https://www.wireguard.com"
-PKG_URL="https://git.zx2c4.com/wireguard-linux-compat/snapshot/wireguard-linux-compat-$PKG_VERSION.tar.xz"
+PKG_URL="https://sources.buildroot.net/wireguard-linux-compat/wireguard-linux-compat-$PKG_VERSION.tar.xz"
 PKG_DEPENDS_TARGET="toolchain linux libmnl"
 PKG_NEED_UNPACK="$LINUX_DEPENDS"
 PKG_LONGDESC="WireGuard VPN kernel module"

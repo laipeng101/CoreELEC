@@ -2,7 +2,7 @@
 # Reuse only a verified checkpoint from this repository's own workflow.
 set -euo pipefail
 [[ $GITHUB_REF == refs/heads/p3i-t5-libcec8 && $COLD != true ]] || exit 0
-case "$STAGE" in sdk|llvm|runtime|kodi) ;; *) exit 0 ;; esac
+case "$STAGE" in host|sdk|llvm|runtime|platform|kodi) ;; *) exit 0 ;; esac
 url="repos/$GITHUB_REPOSITORY/actions"
 matches=$(gh api "$url/artifacts?name=$CHECKPOINT&per_page=10" --jq '
   .artifacts[] | select(.expired == false and

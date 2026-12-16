@@ -8,6 +8,12 @@ on:
       fingerprint:
         type: string
         required: true
+      payload:
+        type: string
+        default: ''
+      payload_run:
+        type: string
+        default: ''
       upstream:
         type: string
         default: ''
@@ -79,13 +85,40 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/checkpoint/tree.tar.zst"
           rm "$RUNNER_TEMP/checkpoint/tree.tar.zst"
           case "$STAGE" in
-            cec|llvm) parent=sdk ;;
-            runtime) parent=llvm ;;
-            kodi) parent=runtime ;;
+            sdk|llvm) parent=host ;;
+            cec|runtime|platform) parent=sdk ;;
+            kodi) parent=platform ;;
             firmware) parent=kodi ;;
             *) exit 2 ;;
           esac
           bash tools/p3i-verify.sh checkpoint "$parent"
+      - name: Download the matching LLVM or libdovi payload
+        if: "!steps.reuse.outputs.id && inputs.payload != ''"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.payload_run }}
+          artifact-ids: ${{ inputs.payload }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/payload
+      - name: Join independent build outputs
+        if: "!steps.reuse.outputs.id && inputs.payload != ''"
+        shell: bash
+        run: |
+          payload="$RUNNER_TEMP/payload/tree.tar.zst"
+          if [[ $STAGE == runtime ]]; then
+            tar --zstd --keep-old-files -xf "$payload"
+            bash tools/p3i-verify.sh checkpoint llvm
+          elif [[ $STAGE == kodi ]]; then
+            dest=build.CoreELEC-Amlogic-ng.arm-21/.p3i-dovi
+            mkdir "$dest"
+            tar --zstd -xf "$payload" -C "$dest"
+            sha256sum "$payload" | cut -d' ' -f1 > "$dest/key"
+          else
+            exit 2
+          fi
+          rm "$payload"
       - name: Download validated sources
         if: "!steps.reuse.outputs.id"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -99,7 +132,11 @@ jobs:
         run: |
           tar --zstd -xf "$RUNNER_TEMP/input/sources.tar.zst"
           rm "$RUNNER_TEMP/input/sources.tar.zst"
-          bash tools/p3i-sources.sh kernel
+          mv sources/.p3i-goals "$RUNNER_TEMP/goals"
+          case "$STAGE" in
+            host|llvm) ;;
+            *) bash tools/p3i-sources.sh kernel ;;
+          esac
           df -h .
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: "!steps.reuse.outputs.id && !inputs.cold"
@@ -124,7 +161,7 @@ jobs:
           key: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Package validated build state
         shell: bash
-        if: "!steps.reuse.outputs.id && inputs.stage != 'firmware' && inputs.stage != 'cec'"
+        if: "!steps.reuse.outputs.id && inputs.stage != 'firmware' && inputs.stage != 'cec' && inputs.stage != 'llvm' && inputs.stage != 'runtime'"
         run: |
           bash tools/p3i-trim.sh
           bash tools/p3i-verify.sh checkpoint "$STAGE"

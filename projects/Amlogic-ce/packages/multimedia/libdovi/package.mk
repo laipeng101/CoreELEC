@@ -31,3 +31,20 @@ make_target() {
 makeinstall_target() {
   cargo cinstall ${CARGO_BUILD_OPTS} --destdir ${SYSROOT_PREFIX}
 }
+
+# On CI, the Rust lane exports just cargo-c's staged sysroot. Import it
+# through the normal package installer, including its .pc path fixups.
+if [ -n "${P3I_EXPORT_DOVI}" ]; then
+  post_makeinstall_target() {
+    mkdir -p "${P3I_EXPORT_DOVI}"
+    cp -a "${SYSROOT_PREFIX}/usr" "${P3I_EXPORT_DOVI}/"
+  }
+elif [ -n "${P3I_IMPORT_DOVI}" ]; then
+  PKG_DEPENDS_TARGET="toolchain"
+  PKG_STAMP="${P3I_DOVI_KEY:?missing verified libdovi fingerprint}"
+  pre_make_target() { :; }
+  make_target() { :; }
+  makeinstall_target() {
+    cp -a "${P3I_IMPORT_DOVI}/usr" "${SYSROOT_PREFIX}/"
+  }
+fi

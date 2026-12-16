@@ -29,20 +29,26 @@ case "$1" in
     }
     run_probe "$bin"/host-gcc c X86-64
     run_probe "$bin"/host-g++ c++ X86-64
+    [[ ${2:-} == host ]] && exit 0
     run_probe "$bin"/arm*-libreelec-linux-gnueabihf-gcc c ' ARM$'
     run_probe "$bin"/arm*-libreelec-linux-gnueabihf-g++ c++ ' ARM$' ;;
   cec) check_lib build.CoreELEC-*/install_pkg/libcec-* ;;
   checkpoint)
-    bash "$0" compiler
+    case "$2" in
+      host|llvm) bash "$0" compiler host ;;
+      *) bash "$0" compiler ;;
+    esac
     tools=$PWD/build.CoreELEC-Amlogic-ng.arm-21/toolchain
     case "$2" in
-      sdk) ;;
+      host|sdk) ;;
+      platform) bash "$0" cec ;;
       llvm)
         targets=$("$tools/bin/llvm-config" --targets-built)
         [[ " $targets " == *" ARM "* && " $targets " == *" X86 "* ]] ;;
       runtime)
         "$tools/bin/cargo" --version
         "$tools/bin/rustc" --version
+        find "$tools/lib/rustlib" -path '*/arm*-libreelec-linux-gnueabihf/lib/libstd-*.rlib' | grep libstd
         find "$tools" -name libdovi.a | grep libdovi.a ;;
       kodi) bash "$0" kodi-input ;;
       *) exit 2 ;;

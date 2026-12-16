@@ -14,13 +14,11 @@ case "$PKG_URL" in
     urls+=("https://www.mirrorservice.org/sites/ftp.x.org/pub/individual/$part"
            "https://ftp.gwdg.de/pub/x11/x.org/individual/$part") ;;
   *tuxera.com/*) urls+=("https://download.tuxera.com/opensource/$file" "https://tuxera.com/opensource/$file") ;;
-  *zx2c4.com/*) urls+=("https://sources.openwrt.org/$file") ;;
 esac
 urls+=("https://sources.buildroot.net/$PKG_NAME/$file"
        "https://distfiles.macports.org/$PKG_NAME/$file"
        "https://distfiles.alpinelinux.org/distfiles/edge/$file"
-       "https://tarballs.nixos.org/sha256/$PKG_SHA256"
-       "https://sources.openembedded.org/$file")
+       "https://tarballs.nixos.org/sha256/$PKG_SHA256")
 tmp=$(mktemp "$RUNNER_TEMP/$PKG_NAME.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 for url in "${urls[@]}"; do

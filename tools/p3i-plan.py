@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fingerprint the package closure of each reusable T5 build stage."""
+"""Derive parallel build frontiers and checkpoint keys from T5 package metadata."""
 import hashlib
 import json
 import os
@@ -8,14 +8,6 @@ import subprocess
 
 temp = Path(os.environ["RUNNER_TEMP"])
 profile = os.environ["PROFILE"]
-plans = {
-    "sdk": ["toolchain"],
-    "llvm": ["llvm:host"],
-    "runtime": ["libdovi"],
-    "cec": ["libcec"],
-    "kodi": ["kodi"],
-    "firmware": ["image"],
-}
 metadata = subprocess.check_output(["./scripts/pkgjson"])
 tracked = {}
 for entry in subprocess.check_output(["git", "ls-tree", "-r", "HEAD"]).splitlines():
@@ -34,39 +26,86 @@ def owner(path):
     return None
 
 
+def plan(stage, *goals):
+    path = temp / (stage + ".json")
+    with (temp / (stage + ".txt")).open("wb") as report:
+        subprocess.run(["./scripts/genbuildplan.py", "--with-json", path, "--build", *goals],
+                       input=metadata, stdout=report, check=True)
+    return {row["name"]: row for row in json.loads(path.read_text())}
+
+
+plans = {k: plan(k, target) for k, target in {
+    "host": "toolchain:host", "sdk": "toolchain", "llvm": "llvm:host",
+    "runtime": "libdovi", "cec": "libcec", "kodi": "kodi", "firmware": "image",
+}.items()}
+image = plans["firmware"]
+required = {"libcec:target", "libdovi:target", "kodi:target", "linux:target"}
+if not required <= image.keys():
+    raise SystemExit("Missing required packages from the image plan")
+if plans["llvm"].keys() - plans["host"].keys() != {"llvm:host"}:
+    raise SystemExit("Review LLVM host dependencies before exporting its files")
+# Build only the independent side of the graph. Exclude all transitive users
+# of LLVM and libdovi, and all kernel modules outside Kodi's own dependencies.
+selected = "kodi" if profile == "kodi" else "firmware"
+nodes = plans[selected]
+blocked = {"llvm:host", "libdovi:target", "kodi:target", "linux:target"}
+while True:
+    more = {k for k, row in nodes.items() if blocked.intersection(row["wants"])}
+    if more <= blocked:
+        break
+    blocked |= more
+ready = nodes.keys() - blocked
+ready |= plans["kodi"].keys() - plans["runtime"].keys() - {"kodi:target"}
+ready |= plans["sdk"].keys()
+wanted = {p for k in ready for p in nodes[k]["wants"]}
+goals = sorted(ready - wanted)
+plans["platform"] = plan("platform", *goals)
+if plans["platform"].keys() != ready or blocked.intersection(ready) - plans["kodi"].keys():
+    raise SystemExit("Platform dependency frontier changed")
+(temp / "goals").write_text("\n".join(goals) + "\n")
+print("Platform roots:", " ".join(goals))
+
+# Include paths used by CoreELEC's calculate_stamp even when the package
+# is not a direct build dependency (notably the kernel and initramfs).
+names = {stage: {p.split(":")[0] for row in table.values()
+                 for p in [row["name"], *row["unpacks"]]} for stage, table in plans.items()}
+paths = subprocess.check_output(["bash", "-ec", """
+. config/options ""
+for pkg in "$@"; do
+  ( source_package "$pkg" >/dev/null
+    for path in "$PKG_DIR" $PKG_NEED_UNPACK; do
+      printf '%s\\t%s\\n' "$pkg" "${path#"$ROOT"/}"
+    done )
+done
+""", "_", *sorted(set.union(*names.values()))], text=True)
+extra = {}
+for line in paths.splitlines():
+    package, path = line.split("\t", 1)
+    extra.setdefault(package, set()).add(path.rstrip("/"))
 common = {"tools/p3i-env.sh", "tools/p3i-runner.sh", "tools/p3i-sources.sh",
           "tools/p3i-stage.sh", "tools/p3i-trim.sh", "tools/p3i-plan.py"}
 inputs = [(name, owner(name)) for name in tracked
           if name.startswith(("config/", "distributions/", "packages/", "projects/", "scripts/"))
           or name in common or name == "Makefile"]
 hashes = {}
-inherited = set()
-for stage, goals in plans.items():
-    path = temp / (stage + ".json")
-    with (temp / (stage + ".txt")).open("wb") as report:
-        subprocess.run(["./scripts/genbuildplan.py", "--with-json", path, "--build", *goals],
-                       input=metadata, stdout=report, check=True)
-    rows = json.loads(path.read_text())
-    names = {p.split(":")[0] for row in rows for p in [row["name"], *row["unpacks"]]}
-    if stage == "firmware" and not {"libcec", "libdovi", "kodi", "linux"} <= names:
-        raise SystemExit("Missing required packages from the image plan")
-    if stage == "cec":
-        names |= sdk_names
-    else:
-        inherited |= names
-        names = inherited
-    digest = hashlib.sha256(b"noble-x64-armv8a-hardfloat-v1")
-    for name, package in inputs:
-        if package is None or package in names:
-            digest.update(name.encode() + b"\0" + tracked[name])
+for stage in ("host", "sdk", "llvm", "runtime", "cec", "platform", "kodi", "firmware"):
+    packages = names[stage].copy()
     if stage in ("kodi", "firmware"):
+        packages |= names["platform"]
+    paths = set().union(*(extra.get(pkg, set()) for pkg in packages))
+    prefixes = tuple(path + "/" for path in paths)
+    digest = hashlib.sha256(b"noble-x64-armv8a-hardfloat-v2")
+    for name, package in inputs:
+        if package is None or package in packages or name in paths or name.startswith(prefixes):
+            digest.update(name.encode() + b"\0" + tracked[name])
+    if stage in ("platform", "kodi", "firmware"):
         digest.update(tracked["tools/p3i-extras.sh"])
-    if stage == "sdk":
-        sdk_names = names.copy()
+    if stage in ("llvm", "runtime", "kodi", "firmware"):
+        digest.update(tracked["tools/p3i-payload.sh"])
     hashes[stage] = digest.hexdigest()[:32]
-    print(stage, len(rows), hashes[stage])
+    print(stage, len(plans[stage]), hashes[stage])
 
-selected = profile if profile in ("cec", "kodi") else "firmware"
+selected = profile if profile in ("cec", "kodi", "llvm") else "firmware"
 (temp / "plan.json").write_bytes((temp / (selected + ".json")).read_bytes())
 with open(os.environ["GITHUB_OUTPUT"], "a") as out:
     print("keys=" + json.dumps(hashes, separators=(",", ":")), file=out)

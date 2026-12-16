@@ -53,12 +53,13 @@ jobs:
           ./scripts/unpack libcec
           ./scripts/unpack kodi
           git grep -n -E -- '-m(arch|tune)=native|target-cpu=native' -- 'config/*' 'packages/**/package.mk' 'projects/Amlogic-ce/**/package.mk' || true
+          sed -n '295,308p' projects/Amlogic-ce/packages/mediacenter/kodi/package.mk
       - name: Save source checksums and dependency graph
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/report"
-          cp "$RUNNER_TEMP"/plan* "$RUNNER_TEMP/report/"
-          find sources -type f -name '*.sha256' -print0 | sort -z | xargs -0 -r -n1 awk '{print FILENAME, $1}' > "$RUNNER_TEMP/report/sources.txt"
+          if [[ -f $RUNNER_TEMP/plan.json ]]; then cp "$RUNNER_TEMP"/plan* "$RUNNER_TEMP/report/"; fi
+          if [[ -d sources ]]; then find sources -name '*.sha256' -exec sha256sum {} + > "$RUNNER_TEMP/report/receipts.txt"; fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:

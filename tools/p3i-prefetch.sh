@@ -7,7 +7,7 @@ jq -r '.[] | (.name, .unpacks[]) | split(":")[0]' "$RUNNER_TEMP/plan.json" |
 get_source() {
   local pkg=$1 log="$RUNNER_TEMP/downloads/$1.log"
   case "$pkg" in
-    pigz|zlib|busybox|cairo|dbus|libdrm|libpciaccess|ntfs-3g_ntfsprogs|pixman|util-macros|xkeyboard-config)
+    ncurses|pigz|zlib|busybox|cairo|dbus|libdrm|libpciaccess|ntfs-3g_ntfsprogs|pixman|util-macros|xkeyboard-config)
       bash tools/p3i-mirror.sh "$pkg" > "$log.mirror" 2>&1 || { cat "$log.mirror"; return 1; }
       grep '^Verified ' "$log.mirror" || cat "$log.mirror" ;;
   esac

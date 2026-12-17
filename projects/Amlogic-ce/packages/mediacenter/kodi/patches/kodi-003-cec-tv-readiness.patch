@@ -5,15 +5,25 @@ traffic and drain settings queued during startup or native configuration.
 
 --- a/xbmc/peripherals/devices/PeripheralCecAdapter.h
 +++ b/xbmc/peripherals/devices/PeripheralCecAdapter.h
-@@ -210,6 +210,7 @@
+@@ -76,6 +76,7 @@
+ {
+   int iButton;
+   unsigned int iDuration;
++  std::chrono::steady_clock::time_point received{};
+ } CecButtonPress;
+ 
+ typedef enum
+@@ -210,6 +211,9 @@
    bool m_bStarted;
    bool m_bHasButton;
    std::atomic<bool> m_bIsReady{false};
 +  std::atomic<bool> m_tvResponsive{false};
++  bool m_inputReady{false};
++  std::atomic<CEC::cec_logical_address> m_lastActivated{CEC::CECDEVICE_UNKNOWN};
    std::string m_strMenuLanguage;
    CDateTime m_standbySent;
    std::vector<CecButtonPress> m_buttonQueue;
-@@ -293,6 +294,7 @@
+@@ -293,6 +297,7 @@
    CEC::libcec_configuration m_nextConfiguration;
    bool m_bNextConfigurationScheduled = false;
    bool m_bIsUpdating = true;
@@ -23,12 +33,31 @@ traffic and drain settings queued during startup or native configuration.
  } // namespace PERIPHERALS
 --- a/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
 +++ b/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
-@@ -494,13 +494,15 @@
+@@ -77,6 +77,15 @@
+ 
+ namespace
+ {
++void SaveCecSource(bool active)
++{
++  if (FILE* fp = fopen("/run/kodi_cec_startup_done", "w"))
++  {
++    fputs(active ? "1\n" : "0\n", fp);
++    fclose(fp);
++  }
++}
++
+ void DrainCecCallbacks(ICECAdapter* adapter)
+ {
+   if (!adapter)
+@@ -494,13 +503,18 @@
      std::unique_lock<CCriticalSection> lock(m_critSection);
      m_iExitCode = EXITCODE_QUIT;
      m_bGoingToStandby = false;
 +    // Publish the queue before IsRunning() admits settings changes.
 +    m_tvResponsive = false;
++    m_bIsReady = false;
++    m_inputReady = false;
++    m_lastActivated = CECDEVICE_UNKNOWN;
 +    m_queryThread = new CPeripheralCecAdapterUpdateThread(this, &m_configuration);
      m_bIsRunning = true;
      m_bActiveSourceBeforeStandby = false;
@@ -40,7 +69,19 @@ traffic and drain settings queued during startup or native configuration.
    m_queryThread->Create(false);
  
    while (!m_bStop)
-@@ -932,6 +934,26 @@
+@@ -525,6 +539,11 @@
+   ProcessVolumeChange(true);
+ 
+   RetireCecCallbacks();
++  // A source callback can precede completion of the actual announcement.
++  // Reconcile it once before close, after callbacks can no longer race us.
++  const auto address = m_lastActivated.load();
++  if (address != CECDEVICE_UNKNOWN)
++    SaveCecSource(m_cecAdapter->IsActiveSource(address) && m_cecAdapter->IsLibCECActiveSource());
+   UnregisterDevice();
+ 
+   m_cecAdapter->Close();
+@@ -932,6 +951,26 @@
    CPeripheralCecAdapter* adapter = static_cast<CPeripheralCecAdapter*>(cbParam);
    if (!adapter)
      return;
@@ -67,7 +108,29 @@ traffic and drain settings queued during startup or native configuration.
  
    if (adapter->m_bIsReady)
    {
-@@ -1520,12 +1542,9 @@
+@@ -1080,11 +1119,12 @@
+ {
+   std::unique_lock<CCriticalSection> lock(m_critSection);
+   m_bHasButton = false;
+-  if (m_bIsReady)
++  if (m_inputReady)
+   {
+     std::vector<CecButtonPress>::iterator it = m_buttonQueue.begin();
+     if (it != m_buttonQueue.end())
+     {
++      m_lastCecKeypressTime = std::chrono::steady_clock::now();
+       m_currentButton = (*it);
+       m_buttonQueue.erase(it);
+       m_bHasButton = true;
+@@ -1138,6 +1178,7 @@
+ 
+   m_lastCecKeypressTime = std::chrono::steady_clock::now();
+   m_buttonQueue.push_back(key);
++  m_buttonQueue.back().received = m_lastCecKeypressTime;
+ }
+ 
+ void CPeripheralCecAdapter::PushCecKeypress(const cec_keypress& key)
+@@ -1520,12 +1561,9 @@
    }
    else if (IsRunning())
    {
@@ -83,7 +146,22 @@ traffic and drain settings queued during startup or native configuration.
    }
    else
    {
-@@ -2009,16 +2028,36 @@
+@@ -1550,12 +1588,8 @@
+   // Reconnection reads this state before queued GUI callbacks necessarily run.
+   // Persist it inside the native callback lifetime so retiring this generation
+   // cannot lose the last source observation. Callback draining precedes reopen.
+-  FILE* fp = fopen("/run/kodi_cec_startup_done", "w");
+-  if (fp)
+-  {
+-    fputs(isActive ? "1\n" : "0\n", fp);
+-    fclose(fp);
+-  }
++  adapter->m_lastActivated = activated ? address : CECDEVICE_UNKNOWN;
++  SaveCecSource(isActive);
+   auto weak = adapter->weak_from_this();
+   CServiceBroker::GetAppMessenger()->PostCallback([weak, generation, address, activated] {
+     auto owner = weak.lock();
+@@ -2009,16 +2043,36 @@
    cec_logical_address waitFor =
        (bActivateSource) ? CECDEVICE_TV : m_configuration.wakeDevices.primary;
  
@@ -130,7 +208,7 @@ traffic and drain settings queued during startup or native configuration.
  }
  
  void CPeripheralCecAdapterUpdateThread::UpdateMenuLanguage(void)
-@@ -2133,21 +2172,25 @@
+@@ -2133,21 +2187,38 @@
    if (!WaitReady())
      return false;
  
@@ -144,6 +222,8 @@ traffic and drain settings queued during startup or native configuration.
 -  std::string strAmpName = UpdateAudioSystemStatus();
 -  if (!strAmpName.empty())
 -    strNotification += StringUtils::Format("- {}", strAmpName);
+-
+-  m_adapter->m_bIsReady = true;
 +  if (m_deferTvQueries)
 +    CLog::Log(LOGDEBUG, "CEC TV still transitioning to on, deferring TV queries");
 +  else
@@ -152,8 +232,21 @@ traffic and drain settings queued during startup or native configuration.
 +    m_adapter->m_cecAdapter->GetDeviceOSDName(CECDEVICE_TV);
 +    UpdateAudioSystemStatus();
 +  }
- 
-   m_adapter->m_bIsReady = true;
++
++  {
++    std::unique_lock<CCriticalSection> inputLock(m_adapter->m_critSection);
++    if (m_deferTvQueries)
++    {
++      // A queued key older than the activity guard is no longer live input.
++      const auto cutoff = std::chrono::steady_clock::now() - 1s;
++      auto& keys = m_adapter->m_buttonQueue;
++      keys.erase(std::remove_if(keys.begin(), keys.end(),
++                                [cutoff](const auto& key) { return key.received < cutoff; }),
++                 keys.end());
++    }
++    m_adapter->m_inputReady = true;
++    m_adapter->m_bIsReady = !m_deferTvQueries;
++  }
  
    std::unique_lock<CCriticalSection> lock(m_critSection);
    m_bIsUpdating = false;
@@ -166,7 +259,7 @@ traffic and drain settings queued during startup or native configuration.
    return true;
  }
  
-@@ -2167,7 +2210,14 @@
+@@ -2167,7 +2238,15 @@
    bool bUpdate(false);
    while (!m_bStop)
    {
@@ -174,6 +267,7 @@ traffic and drain settings queued during startup or native configuration.
 +    if (m_deferTvQueries && m_adapter->m_tvResponsive)
 +    {
 +      m_deferTvQueries = false;
++      m_adapter->m_bIsReady = true;
 +      UpdateMenuLanguage();
 +      m_adapter->m_cecAdapter->GetDeviceOSDName(CECDEVICE_TV);
 +      m_audioControlRefreshPending = true;
@@ -182,7 +276,7 @@ traffic and drain settings queued during startup or native configuration.
        UpdateAudioSystemStatus();
  
      // update received
-@@ -2180,7 +2230,7 @@
+@@ -2180,7 +2259,7 @@
        {
          std::unique_lock<CCriticalSection> lock(m_critSection);
          configuration = m_configuration;
@@ -191,7 +285,7 @@ traffic and drain settings queued during startup or native configuration.
        }
  
        CLog::Log(LOGDEBUG, "{} - updating the configuration", __FUNCTION__);
-@@ -2188,7 +2238,7 @@
+@@ -2188,7 +2267,7 @@
        // display message: config updated / failed to update
        if (!bConfigSet)
          CLog::Log(LOGERROR, "{} - libCEC couldn't set the new configuration", __FUNCTION__);
@@ -200,3 +294,23 @@ traffic and drain settings queued during startup or native configuration.
        {
          UpdateMenuLanguage();
          UpdateAudioSystemStatus();
+@@ -2570,8 +2649,10 @@
+     // conflict. ProcessActivateSource has its own cooldown check for the wider
+     // window after standby completes.
+     bool bExplicitWake = false;
++    bool recentCecInput;
+     {
+       std::unique_lock<CCriticalSection> lock(m_critSection);
++      recentCecInput = now - m_lastCecKeypressTime <= 1s;
+       if (m_bStandbyPending || m_bExplicitStandbyPending)
+       {
+         CLog::Log(LOGDEBUG, "{} - ignoring OnActionPre because standby is pending", __FUNCTION__);
+@@ -2604,7 +2685,7 @@
+       return;
+     }
+ 
+-    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastCecKeypressTime).count() > 1000 &&
++    if (!recentCecInput &&
+         std::chrono::duration_cast<std::chrono::seconds>(now - m_lastSourceDeactivatedTime).count() > ACTIVATE_SOURCE_COOLDOWN)
+     {
+          if (std::chrono::duration_cast<std::chrono::seconds>(now - m_lastActivateSourceTime).count() >= ACTIVATE_SOURCE_COOLDOWN)

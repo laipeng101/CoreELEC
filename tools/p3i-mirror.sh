@@ -3,12 +3,16 @@
 # archive cache only for affected packages with a digest pinned in T5.
 set -eo pipefail
 . config/options "$1"
-[[ $PKG_URL == https://* && $PKG_SHA256 =~ ^[[:xdigit:]]{64}$ && $PKG_SOURCE_NAME == "${PKG_URL##*/}" ]] || exit 0
+# T5 uses a retired HTTP mirror for ncurses. Only seed the pinned
+# archive through HTTPS, with the same digest as the original recipe.
+[[ $PKG_URL == https://* || $PKG_URL == http://invisible-mirror.net/archives/ncurses/* ]] || exit 0
+[[ $PKG_SHA256 =~ ^[[:xdigit:]]{64}$ && $PKG_SOURCE_NAME == "${PKG_URL##*/}" ]] || exit 0
 file=$PKG_SOURCE_NAME
 dir=$SOURCES/$PKG_NAME
 mkdir -p "$dir"
 urls=()
 case "$PKG_URL" in
+  http://invisible-mirror.net/archives/ncurses/*) urls+=("https://ftp.gnu.org/gnu/ncurses/$file") ;;
   *zlib.net/fossils/*) urls+=("https://github.com/madler/zlib/releases/download/v$PKG_VERSION/$file") ;;
   *xkeyboard-config*) urls+=("https://mirror.metanet.ch/BLFS/conglomeration/Xorg/$file") ;;
   */individual/*)

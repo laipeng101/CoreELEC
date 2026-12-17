@@ -11,7 +11,17 @@ method = source[begin:source.index("\n}", begin) + 2]
 method = method.replace("std::chrono::steady_clock::now()", "elapsed")
 start = source.index("  if (command->initiator == CECDEVICE_TV)", source.index("void CPeripheralCecAdapter::CecCommand("))
 callback = source[start:source.index("  if (adapter->m_bIsReady)", start)]
+begin = source.index("  {\n    std::unique_lock<CCriticalSection> inputLock(")
+ready = source[begin:source.index("  return true;", begin)].replace("std::chrono::steady_clock::now()", "elapsed")
+begin = source.index("    if (m_deferTvQueries && m_adapter->m_tvResponsive)")
+resume = source[begin:source.index("    // update received", begin)]
+begin = source.index("  const auto address = m_lastActivated.load();")
+persist = source[begin:source.index("  UnregisterDevice();", begin)]
 program = r"""
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+using CCriticalSection = std::recursive_mutex;
 #include <cassert>
 #include <chrono>
 #include <vector>
@@ -21,6 +31,8 @@ constexpr int CECDEVICE_TV = 0, CEC_POWER_STATUS_ON = 0;
 constexpr int CEC_POWER_STATUS_IN_TRANSITION_STANDBY_TO_ON = 2;
 std::chrono::milliseconds elapsed{};
 struct Event {
+  bool signaled = false;
+  void Set() { signaled = true; }
   int stopAt = 0;
   bool Wait(std::chrono::milliseconds delay) {
     elapsed += delay;
@@ -41,6 +53,21 @@ struct Params {
 };
 struct Command { int initiator, destination, opcode; Params parameters; };
 struct Adapter {
+  CCriticalSection m_critSection;
+  bool m_bIsReady = false, m_inputReady = false;
+  struct Key { std::chrono::milliseconds received; };
+  std::vector<Key> m_buttonQueue;
+  int names = 0;
+  void GetDeviceOSDName(int) { ++names; }
+  bool active = true, confirmed = false, saved = false;
+  bool IsActiveSource(int) const { return active; }
+  bool IsLibCECActiveSource() const { return confirmed; }
+  void SaveCecSource(bool value) { saved = value; }
+  void close() {
+    constexpr int CECDEVICE_UNKNOWN = -1;
+    std::atomic<int> m_lastActivated{1};
+""" + persist + r"""
+  }
   bool m_tvResponsive = false;
   bool m_bStop = false, activate = true;
   Adapter *m_cecAdapter = this;
@@ -60,6 +87,19 @@ struct CPeripheralCecAdapterUpdateThread {
   Configuration m_configuration;
   Event m_event;
   bool WaitReady();
+  CCriticalSection m_critSection;
+  bool m_bIsUpdating = true, m_bNextConfigurationScheduled = false;
+  Configuration m_nextConfiguration;
+  int audio = 0, language = 0;
+  std::atomic<bool> m_audioControlRefreshPending{false};
+  void UpdateMenuLanguage() { ++language; }
+  void UpdateAudioSystemStatus() { ++audio; }
+  void ready() {
+""" + ready + r"""
+  }
+  void resume() {
+""" + resume + r"""
+  }
   CPeripheralCecAdapterUpdateThread() {elapsed = 0ms;}
 };
 """ + method + r"""
@@ -87,6 +127,31 @@ int main() {
   using Worker = CPeripheralCecAdapterUpdateThread;
   Worker stuck;
   assert(stuck.WaitReady() && stuck.m_deferTvQueries && elapsed == 15s);
+  stuck.device.m_buttonQueue = {{1s}, {14900ms}};
+  stuck.m_bNextConfigurationScheduled = true;
+  stuck.m_nextConfiguration.wakeDevices.primary = 5;
+  stuck.ready();
+  assert(stuck.device.m_inputReady && !stuck.device.m_bIsReady);
+  assert(stuck.device.m_buttonQueue.size() == 1 && stuck.device.m_buttonQueue.front().received == 14900ms);
+  assert(!stuck.m_bIsUpdating && !stuck.m_bNextConfigurationScheduled && stuck.m_event.signaled);
+  assert(stuck.m_configuration.wakeDevices.primary == 5);
+  Command avrStandby{5,15,0x36,{0,{}}};
+  receive(&stuck.device, &avrStandby);
+  stuck.resume();
+  assert(!stuck.device.m_bIsReady && !stuck.audio && !stuck.language);
+  Command select{0,15,0x86,{2,{32,0}}};
+  receive(&stuck.device, &select);
+  stuck.resume();
+  stuck.resume();
+  assert(stuck.device.m_bIsReady && stuck.audio == 1 && stuck.language == 1 && stuck.device.names == 1);
+  tv.close();
+  assert(!tv.saved);
+  tv.confirmed = true;
+  tv.close();
+  assert(tv.saved);
+  tv.active = false;
+  tv.close();
+  assert(!tv.saved);
   Worker normal;
   normal.device.reports = {2, 2, 0};
   assert(normal.WaitReady() && !normal.m_deferTvQueries && elapsed == 2s);

@@ -228,15 +228,15 @@ catalogue before generic translations so English msgid validation still runs.
 +
 +msgctxt "#36059"
 +msgid "Wake-Up by active route"
-+msgstr "本机所在路由激活时唤醒本机"
++msgstr "收到活动源通告时唤醒本机"
 +
 +msgctxt "#36060"
 +msgid "Switch source to this device on activity"
-+msgstr "操作本机时自动切到本机信号源"
++msgstr "操作本机或开始播放时切到本机信号源"
 +
 +msgctxt "#36061"
 +msgid "When CEC standby is triggered from Kodi"
-+msgstr "从 Kodi 发出 CEC 待机指令时本机的操作"
++msgstr "在 Kodi 中手动触发 CEC 待机时本机的操作"
 +
 +msgctxt "#36062"
 +msgid "Control TV speaker volume over CEC"

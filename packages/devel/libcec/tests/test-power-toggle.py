@@ -87,7 +87,11 @@ class CCECBusDevice {
 public:
   cec_logical_address address;
   cec_power_status power = CEC_POWER_STATUS_ON;
-  bool active = true, handled = true;
+  bool active = true, handled = true, pending = false;
+  int references = 0;
+  CCECBusDevice* GetHandler() { ++references; return this; }
+  bool ActiveSourcePending() const { return pending; }
+  void MarkHandlerReady() { --references; }
   unsigned activations=0, inactive=0, standbyReplies=0;
   CECClientPtr client;
   CCECBusDevice(cec_logical_address a, CECClientPtr c) : address(a), client(c) {}
@@ -354,6 +358,21 @@ void test(const std::string& name) {
           require((g.shutdownKeys()==0)==on,"power-state/source matrix matches intent");
           require(g.device.activations==unsigned(on),"native matrix action matches callback");
         }
+  } else if (name=="unconfirmed") {
+    for (auto key : {CEC_USER_CONTROL_CODE_POWER, CEC_USER_CONTROL_CODE_POWER_TOGGLE_FUNCTION}) {
+      Fixture g;
+      g.device.pending = true;
+      g.press(key);
+      g.device.pending = false;
+      now += 50; g.press(key);
+      now += 50; g.release();
+      require(g.shutdownKeys()==0 && !g.device.references,"unconfirmed TV toggle stays wake-only");
+      now += 1000; g.press(key);
+      require(g.shutdownKeys()>0 && !g.device.references,"confirmed independent toggle still works");
+    }
+    f.device.pending = true;
+    f.press(CEC_USER_CONTROL_CODE_POWER_OFF_FUNCTION);
+    require(f.shutdownKeys()==1,"explicit off preserved while unconfirmed");
   } else if (name=="explicit-power") {
     for(bool active:{false,true}) {
       Fixture g; g.device.active=active;
@@ -402,7 +421,7 @@ CASES = ('lg-replay', 'held-wake', 'held-wake-repeat', 'held-off',
          'release-then-off', 'lost-release', 'timeout-poll', 'learned-release', 'ordinary-replacement',
          'different-sender', 'different-destination', 'different-key',
          'retire-initialised', 'retire-registered', 'retire-off', 'matrix',
-         'explicit-power', 'explicit-interruption', 'combo', 'validation',
+         'unconfirmed', 'explicit-power', 'explicit-interruption', 'combo', 'validation',
          'foreign-release', 'foreign-destination-release', 'suspend-off',
          'suspend-off-cached-on', 'suspend-wake-then-off', 'clock-fallback', 'clock-mode-change',
          'suspend-ordinary', 'suspend-release', 'suspend-direct-key',

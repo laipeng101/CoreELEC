@@ -22,6 +22,10 @@ impl = src / 'implementations'
 header = (impl / 'CECCommandHandler.h').read_text()
 commands = (impl / 'CECCommandHandler.cpp').read_text()
 devices = (src / 'devices/CECBusDevice.cpp').read_text()
+client = (src / 'CECClient.cpp').read_text()
+auto_apply = body(client, 'bool CCECClient::ApplyPhysicalAddress(')
+auto_apply = auto_apply[auto_apply.index('if (AutodetectPhysicalAddress())'):auto_apply.index('// use the base device')]
+assert 'ApplyPhysicalAddress(configuration, primary)' in body(client, 'bool CCECClient::SetConfiguration(')
 cpp = out / 'activation.cpp'
 binary = out / 'activation'
 cpp.write_text(r"""
@@ -70,6 +74,7 @@ struct CCECCommandHandler : Endpoint {
     + r"""
   cec_vendor_id GetVendorId() { return m_vendorId; }
   bool SourceSwitchAllowed() { return allowed; }
+  bool TransmitStandby(cec_logical_address, cec_logical_address) { return true; }
   void VendorPreActivateSourceHook() {}
   CCECBusDevice* GetDeviceByPhysicalAddress(uint16_t pa) {
     return pa == 0x2000 ? m_busDevice : m_processor->tv;
@@ -112,12 +117,27 @@ struct CCECBusDevice : Endpoint {
   CECClientPtr GetClient() { return nullptr; }
   bool HasValidPhysicalAddress() { return m_iPhysicalAddress != CEC_INVALID_PHYSICAL_ADDRESS; }
   void SetActiveSourceSent(bool) {}
+  uint16_t GetCurrentPhysicalAddress() { return m_iPhysicalAddress; }
+  void GetVendorId(cec_logical_address) {}
+  bool Standby(cec_logical_address);
   void MarkBusy() {}
   void MarkReady() {}
   void MarkAsInactiveSource(bool unregistered = false);
   bool TransmitActiveSource(bool);
 };
-""" + body(commands, 'bool CCECCommandHandler::ActivateSource(')
+struct Configuration : Endpoint {
+  CMutex m_mutex;
+  struct {uint16_t iPhysicalAddress = 0x2000;} m_configuration;
+  int changes = 0;
+  bool AutodetectPhysicalAddress() { return true; }
+  void SetDevicePhysicalAddress(uint16_t) { ++changes; }
+  bool apply(CCECBusDevice* runningPrimary) {
+""" + auto_apply + r"""
+    return false;
+  }
+};
+""" + body(devices, 'bool CCECBusDevice::Standby(')
+    + body(commands, 'bool CCECCommandHandler::ActivateSource(')
     + body(commands, 'void CCECCommandHandler::ScheduleActivateSource(')
     + body(commands, 'int CCECCommandHandler::HandleSetStreamPath(')
     + body(devices, 'void CCECBusDevice::MarkAsInactiveSource(')
@@ -195,9 +215,37 @@ int main() {
   source.m_iPhysicalAddress = 0x2000;
   assert(h.ActivateSource() && !h.ActiveSourcePending());
 
+  Configuration config;
+  assert(config.apply(nullptr) && config.changes == 1);
+  assert(config.apply(&source) && config.changes == 1);
+  config.m_configuration.iPhysicalAddress = 0x3000;
+  assert(config.apply(&source) && config.changes == 2);
+
+  // An old reply must not confirm an activation for the new route.
+  h.duringWrite = [&] {
+    source.MarkAsInactiveSource();
+    source.m_iPhysicalAddress = 0x3000;
+    source.MarkAsActiveSource();
+    h.ack = false;
+    assert(!h.ActivateSource());
+    h.ack = true;
+  };
+  assert(source.TransmitActiveSource(true));
+  assert(h.ActiveSourcePending() && h.m_iActiveSourcePending == now + 1000);
+  now += 1000;
+  assert(h.ActivateSource(true) && !h.ActiveSourcePending());
+
+  CCECCommandHandler tvHandler;
+  tv.m_handler = &tvHandler;
+  tv.m_iLogicalAddress = CECDEVICE_TV;
+  assert(tv.Standby(source.m_iLogicalAddress));
+  assert(tv.GetCurrentPowerStatus() == CEC_POWER_STATUS_UNKNOWN);
+  assert(h.ActivateSource() && tv.wakes == 3);
+  tv.SetPowerStatus(CEC_POWER_STATUS_ON);
+
   // Vendor-specific handlers keep their wake and settling behavior.
   tv.vendor = CEC_VENDOR_PHILIPS;
-  assert(h.ActivateSource() && tv.wakes == 3);
+  assert(h.ActivateSource() && tv.wakes == 4);
   h.allowed = false;
   assert(!h.ActivateSource());
   for (int i = 0; i < 5; ++i) {

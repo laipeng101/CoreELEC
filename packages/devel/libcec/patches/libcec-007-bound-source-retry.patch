@@ -54,7 +54,20 @@ Retire pending work on route changes and ignore stale I/O completions.
          if (!device->IsActiveSource())
            device->ActivateSource();
          else
-@@ -1310,6 +1314,8 @@
+@@ -796,6 +800,12 @@
+     // switching off at the moment the user asked to watch it is never what was meant
+     bPowerOn = !device->IsActiveSource() ||
+         !(status == CEC_POWER_STATUS_ON || status == CEC_POWER_STATUS_IN_TRANSITION_STANDBY_TO_ON);
++    if (!bPowerOn && command.initiator == CECDEVICE_TV)
++    {
++      // An unconfirmed input must not turn a TV wake toggle into shutdown.
++      bPowerOn = device->GetHandler()->ActiveSourcePending();
++      device->MarkHandlerReady();
++    }
+   }
+ 
+   CECClientPtr client = device->GetClient();
+@@ -1330,6 +1340,8 @@
    if (m_busDevice->IsActiveSource() &&
        m_busDevice->IsHandledByLibCEC())
    {
@@ -63,7 +76,7 @@ Retire pending work on route changes and ignore stale I/O completions.
      {
        CLockObject lock(m_mutex);
        // check if we need to send a delayed source switch
-@@ -1322,6 +1328,12 @@
+@@ -1342,6 +1354,12 @@
          LIB_CEC->AddLog(CEC_LOG_DEBUG, "transmitting delayed activate source command");
  #endif
        }
@@ -76,7 +89,7 @@ Retire pending work on route changes and ignore stale I/O completions.
      }
  
      // update the power state and menu state
-@@ -1338,10 +1350,12 @@
+@@ -1358,10 +1376,12 @@
      CCECBusDevice* tv = m_processor->GetDevice(CECDEVICE_TV);
      bool bTvPresent = (tv && tv->GetStatus() == CEC_DEVICE_STATUS_PRESENT);
      bool bActiveSourceFailed(false);
@@ -92,7 +105,7 @@ Retire pending work on route changes and ignore stale I/O completions.
  
      // check if we're allowed to switch sources
      bool bSourceSwitchAllowed = SourceSwitchAllowed();
-@@ -1364,25 +1378,28 @@
+@@ -1384,25 +1404,28 @@
        }
      }
  
@@ -136,7 +149,7 @@ Retire pending work on route changes and ignore stale I/O completions.
      m_bHandlerInited = true;
    }
    return true;
-@@ -1391,6 +1408,9 @@
+@@ -1411,6 +1434,9 @@
  void CCECCommandHandler::ScheduleActivateSource(uint64_t iDelay)
  {
    CLockObject lock(m_mutex);
@@ -148,7 +161,7 @@ Retire pending work on route changes and ignore stale I/O completions.
  
 --- a/src/libcec/devices/CECBusDevice.cpp
 +++ b/src/libcec/devices/CECBusDevice.cpp
-@@ -1153,6 +1153,11 @@
+@@ -1141,6 +1141,11 @@
        bWasDeactivated = true;
      }
      m_bActiveSource = false;
@@ -160,18 +173,35 @@ Retire pending work on route changes and ignore stale I/O completions.
    }
  
    if (bWasDeactivated)
-@@ -1195,8 +1200,22 @@
+@@ -1156,6 +1161,8 @@
+ bool CCECBusDevice::TransmitActiveSource(bool bIsReply)
+ {
+   bool bSendActiveSource(false);
++  bool trackReply = false;
++  uint64_t generation = 0;
+   uint16_t iPhysicalAddress(CEC_INVALID_PHYSICAL_ADDRESS);
+ 
+   {
+@@ -1173,6 +1180,14 @@
+     else if (m_bActiveSource)
+     {
+       LIB_CEC->AddLog(CEC_LOG_NOTICE, "<< %s (%X) -> broadcast (F): active source (%4x)", GetLogicalAddressName(), m_iLogicalAddress, m_iPhysicalAddress);
++      // Pin the handler and capture the route generation with this address.
++      MarkBusy();
++      trackReply = bIsReply && !CCECCommandHandler::HasSpecificHandler(m_handler->GetVendorId());
++      if (trackReply)
++      {
++        CLockObject activationLock(m_handler->m_mutex);
++        generation = m_handler->m_sourceGeneration;
++      }
+       bSendActiveSource = true;
+     }
+     else
+@@ -1182,9 +1197,14 @@
+   bool bActiveSourceSent(false);
    if (bSendActiveSource)
    {
-     MarkBusy();
-+    // A successful direct reply can confirm a previously failed announcement.
-+    const bool trackReply = bIsReply && !CCECCommandHandler::HasSpecificHandler(m_handler->GetVendorId());
-+    uint64_t generation = 0;
-+    if (trackReply)
-+    {
-+      CLockObject lock(m_handler->m_mutex);
-+      generation = m_handler->m_sourceGeneration;
-+    }
+-    MarkBusy();
      SetActiveSourceSent(true);
      bActiveSourceSent = m_handler->TransmitActiveSource(m_iLogicalAddress, iPhysicalAddress, bIsReply);
 +    if (trackReply && bActiveSourceSent)
@@ -183,9 +213,57 @@ Retire pending work on route changes and ignore stale I/O completions.
      MarkReady();
    }
  
+@@ -1345,6 +1365,14 @@
+ 
+   LIB_CEC->AddLog(CEC_LOG_NOTICE, "<< putting '%s' (%X) in standby mode", GetLogicalAddressName(), m_iLogicalAddress);
+   MarkBusy();
++  // Standby need not be echoed by the TV. Invalidate a cached ON before
++  // transmitting so a fresh report during the write always wins.
++  if (m_iLogicalAddress == CECDEVICE_TV && !CCECCommandHandler::HasSpecificHandler(m_handler->GetVendorId()))
++  {
++    CLockObject lock(m_mutex);
++    if (m_powerStatus == CEC_POWER_STATUS_ON)
++      m_powerStatus = CEC_POWER_STATUS_UNKNOWN;
++  }
+   bool bReturn = m_handler->TransmitStandby(initiator, m_iLogicalAddress);
+   MarkReady();
+   return bReturn;
 --- a/src/libcec/CECClient.cpp
 +++ b/src/libcec/CECClient.cpp
-@@ -1746,8 +1746,11 @@
+@@ -337,6 +337,11 @@
+ 
+ bool CCECClient::SetPhysicalAddress(const libcec_configuration &configuration)
+ {
++  return ApplyPhysicalAddress(configuration, nullptr);
++}
++
++bool CCECClient::ApplyPhysicalAddress(const libcec_configuration &configuration, CCECBusDevice *runningPrimary)
++{
+   // override the physical address from configuration.iPhysicalAddress if it's set
+   if (CLibCEC::IsValidPhysicalAddress(configuration.iPhysicalAddress) &&
+     (configuration.iPhysicalAddress != CEC_PHYSICAL_ADDRESS_TV) &&
+@@ -364,7 +369,10 @@
+       iDetected = m_configuration.iPhysicalAddress;
+     }
+     LIB_CEC->AddLog(CEC_LOG_DEBUG, "using auto-detected physical address %04X", iDetected);
+-    SetDevicePhysicalAddress(iDetected);
++    // Reapplying unrelated settings must not restart one-touch play.
++    // Registration still announces the address, even if it is unchanged.
++    if (!runningPrimary || runningPrimary->GetCurrentPhysicalAddress() != iDetected)
++      SetDevicePhysicalAddress(iDetected);
+     return true;
+   }
+ 
+@@ -1122,7 +1130,7 @@
+   else
+   {
+     // set the physical address
+-    SetPhysicalAddress(configuration);
++    ApplyPhysicalAddress(configuration, primary);
+   }
+ 
+   SaveConfiguration(m_configuration);
+@@ -1871,8 +1879,11 @@
    {
      cec_logical_address activeSource = m_processor->GetActiveSource();
      CCECBusDevice *device = m_processor->GetDevice(activeSource);
@@ -199,3 +277,13 @@ Retire pending work on route changes and ignore stale I/O completions.
    }
    return bReturn;
  }
+--- a/src/libcec/CECClient.h
++++ b/src/libcec/CECClient.h
+@@ -340,6 +340,7 @@
+     virtual bool                  CanSaveConfiguration(void);
+     virtual bool                  SaveConfiguration(const libcec_configuration &configuration);
+     virtual bool                  SetPhysicalAddress(const libcec_configuration &configuration);
++    bool ApplyPhysicalAddress(const libcec_configuration &configuration, CCECBusDevice *runningPrimary);
+ 
+     void QueueAddCommand(const cec_command& command);
+     void QueueAddKey(const cec_keypress& key);

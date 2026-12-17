@@ -29,6 +29,20 @@ verify() {
   echo "abi=$(cat "$RUNNER_TEMP/cec-api")" >> "$GITHUB_OUTPUT"
   sha256sum "$lib" | tee -a "$GITHUB_STEP_SUMMARY"
 }
+select_sysroot() {
+  local roots=("$build"/toolchain/arm*-libreelec-linux-gnueabihf/sysroot/usr)
+  [[ ${#roots[@]} == 1 && -d ${roots[0]} ]]
+  sys=${roots[0]}
+}
+
+link_probe() {
+  local tools=$PWD/$build/toolchain/bin out=$RUNNER_TEMP/cec-probe
+  diff -qr "$sys/include/libcec" "$pkg/usr/include/libcec"
+  PATH="$tools:$PATH" "$tools"/arm*-libreelec-linux-gnueabihf-g++ \
+    -std=c++17 packages/devel/libcec/tests/arm-link.cpp -lcec -o "$out"
+  readelf -h "$out" | grep 'hard-float ABI'
+  readelf -d "$out" | grep -F '[libcec.so.8]'
+}
 case "$1" in
   kit)
     ./scripts/build_mt systemd swig:host
@@ -37,22 +51,19 @@ case "$1" in
     test ! -e "$stamp"
     tar -cf - "$build"/{toolchain,.stamps} | zstd -T2 -2 -o "$RUNNER_TEMP/kit.tar.zst" ;;
   export)
+    select_sysroot
     verify
-    sysroots=("$build"/toolchain/arm*-libreelec-linux-gnueabihf/sysroot/usr)
-    sys=${sysroots[0]}
-    diff -qr "$sys/include/libcec" "$pkg/usr/include/libcec"
+    link_probe
     mkdir -p "$RUNNER_TEMP/cec"
     tar -cf - "$pkg" "$stamp" "$sys"/{include/libcec,lib/pkgconfig/libcec.pc,lib/cmake/libcec,lib/libcec.so*,bin/cec-client*,bin/cecc-client*} |
       zstd -T2 -2 -o "$archive" ;;
   import)
     ./scripts/clean libcec
-    sysroots=("$build"/toolchain/arm*-libreelec-linux-gnueabihf/sysroot/usr)
-    [[ ${#sysroots[@]} == 1 && -d ${sysroots[0]} ]]
-    sys=${sysroots[0]}
+    select_sysroot
     rm -rf -- "$sys"/{include/libcec,lib/pkgconfig/libcec.pc,lib/cmake/libcec,lib/libcec.so*,bin/cec-client*,bin/cecc-client*}
     tar --zstd -xf "$archive"
     verify
-    diff -qr "$sys/include/libcec" "$pkg/usr/include/libcec"
+    link_probe
     bash -ec '
       . config/options libcec
       . "$STAMPS/libcec/build_target"

@@ -183,6 +183,13 @@ void faults(){
     assert(s.m_bStateMachineSelfTrigger==!fail && bool(s.m_sink)==!fail);
     assert(s.m_state==(fail?S_TOP_UNCONFIGURED:S_TOP_CONFIGURED_PLAY));
   }
+  CActiveAESink keepalive;
+  keepalive.PrimeSink(nullptr);
+  assert(keepalive.writes==4 && !keepalive.m_bStateMachineSelfTrigger);
+  CActiveAESink unplug;
+  unplug.failAt=1;
+  unplug.PrimeSink(nullptr);
+  assert(unplug.writes==1 && unplug.m_dataPort.notices==1 && !unplug.m_sink);
   CActiveAESink media;
   Message msg;
   media.m_guiOnly=false;
@@ -203,6 +210,11 @@ assert "config.guiOnly = guiOnly;" in ae and "m_guiOnly = data->guiOnly;" in sin
 assert "reply.guiOnly = m_guiOnly;" in sink and "m_guiSink = data->guiOnly;" in ae
 assert "OpenSink(true);" in sink and "previous == m_sinkFormat" in sink
 assert sink.count("PrimeSink(msg);") == 2
+assert "PrimeSink(nullptr);" in between(sink, "    case S_TOP_CONFIGURED:", "case CSinkControlProtocol::VOLUME:")
+failed = between(ae, "    if (!InitSink(guiOnly))", "    m_settings.driver = dev.driver;")
+assert "m_currDevice.clear();" in failed and "m_guiUnavailable = true;" in failed
+settings = (root / "Engines/ActiveAE/ActiveAESettings.cpp").read_text()
+assert "settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_LOWLATENCY);" in settings
 assert "m_mode == MODE_RAW" in ae and "isTrueHDPassthrough" in ae
 assert "CSinkDataProtocol::GUIFALLBACK" in ae and "CSinkDataProtocol::GUIFALLBACK" in sink
 print("GUI policy, same-format transitions and ALSA null PCM passed")

@@ -174,8 +174,10 @@ if profile == "checks":
                  ("kit", "cec", "platform", "kodi", "firmware"), compilers)
     check_change("projects/Amlogic-ce/packages/multimedia/libdovi/package.mk",
                  ("runtime", "kodi"), compilers + ("kit", "platform"))
+    # Host tools in the platform plan unpack Kodi, including its patches.
     check_change("projects/Amlogic-ce/packages/mediacenter/kodi/patches/kodi-004-gui-audio.patch",
-                 ("kodi", "firmware"), compilers + ("kit", "cec", "runtime", "platform"))
+                 ("platform", "platform_exact", "kodi", "kodi_exact", "firmware", "firmware_exact"),
+                 compilers + ("kit", "cec", "runtime"))
     check_change("packages/lang/llvm/package.mk",
                  ("llvm", "rust", "runtime"), ("host", "sdk", "kit", "cec"))
 

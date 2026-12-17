@@ -175,7 +175,7 @@
        StateMachine(msg->signal, port, msg);
        if (!m_bStateMachineSelfTrigger)
        {
-@@ -1204,12 +1222,16 @@
+@@ -1204,13 +1222,24 @@
  
    const AESinkDevice dev = CAESinkFactory::ParseDevice(device);
  
@@ -191,10 +191,18 @@
      FlushEngine();
 -    if (!InitSink())
 +    if (!InitSink(guiOnly))
++    {
++      // OpenSink discarded the previous handle. A matching format after
++      // an error or timeout is no proof there is still a device to reuse.
++      m_currDevice.clear();
++      if (guiOnly)
++        m_guiUnavailable = true;
        return;
++    }
      m_settings.driver = dev.driver;
      m_currDevice = dev.name;
-@@ -1457,7 +1479,7 @@
+     initSink = true;
+@@ -1457,7 +1486,7 @@
    ConfigureLowLatency();
  
    // reset gui sounds
@@ -203,7 +211,7 @@
    {
      CServiceBroker::GetDataCacheCore().ResetAudioCache();
      if (m_settings.guisoundmode == AE_SOUND_ALWAYS ||
-@@ -1866,13 +1888,25 @@
+@@ -1866,13 +1895,25 @@
  
    const AESinkDevice dev = CAESinkFactory::ParseDevice(device);
  
@@ -231,7 +239,7 @@
    config.format = m_sinkRequestFormat;
    config.stats = &m_stats;
    config.device = (m_sinkRequestFormat.m_dataFormat == AE_FMT_RAW) ? &m_settings.passthroughdevice :
-@@ -1901,6 +1935,9 @@
+@@ -1901,6 +1942,9 @@
      {
        m_sinkFormat = data->format;
        m_sinkHasVolume = data->hasVolume;
@@ -241,7 +249,7 @@
        m_stats.SetSinkCacheTotal(data->cacheTotal);
        m_stats.SetSinkLatency(data->latency);
        m_stats.SetCurrentSinkFormat(m_sinkFormat);
-@@ -2047,7 +2084,12 @@
+@@ -2047,7 +2091,12 @@
    const bool isTrueHDPassthrough =
        (m_mode == MODE_RAW && m_sinkFormat.m_streamInfo.m_type == CAEStreamInfo::STREAM_TYPE_TRUEHD);
  
@@ -276,6 +284,16 @@
    AEAudioFormat m_encoderFormat;
    AEAudioFormat m_internalFormat;
    AEAudioFormat m_inputFormat;
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAESettings.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAESettings.cpp
+@@ -104,6 +104,7 @@
+   settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_PROCESSQUALITY);
+   settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_ATEMPOTHRESHOLD);
+   settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_GUISOUNDMODE);
++  settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_LOWLATENCY);
+   settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_STEREOUPMIX);
+   settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_AC3PASSTHROUGH);
+   settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_AC3TRANSCODE);
 --- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAESink.cpp
 +++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAESink.cpp
 @@ -257,6 +257,7 @@
@@ -294,7 +312,20 @@
              m_state = S_TOP_CONFIGURED_IDLE;
              m_extTimeout = 10s;
              m_sinkLatency = (int64_t)(reply.latency * 1000);
-@@ -432,6 +434,11 @@
+@@ -393,6 +395,12 @@
+           SetSilenceTimer();
+           if (!m_extSilenceTimer.IsTimePast())
+           {
++            // A queued SAMPLE can beat the first SILENCE timeout.
++            if (m_guiOnly && m_state == S_TOP_CONFIGURED_IDLE)
++            {
++              PrimeSink(nullptr);
++              return;
++            }
+             m_state = S_TOP_CONFIGURED_SILENCE;
+           }
+           m_extTimeout = 0ms;
+@@ -432,6 +440,11 @@
            samples = *((CSampleBuffer**)msg->data);
            delay = OutputSamples(samples);
            msg->Reply(CSinkDataProtocol::RETURNSAMPLE, &samples, sizeof(CSampleBuffer*));
@@ -306,7 +337,7 @@
            if (m_extError)
            {
              m_sink->Deinitialize();
-@@ -475,17 +482,17 @@
+@@ -475,17 +488,17 @@
          {
          case CSinkDataProtocol::SAMPLE:
            m_extError = false;
@@ -330,7 +361,7 @@
            }
            return;
          case CSinkDataProtocol::DRAIN:
-@@ -514,10 +521,7 @@
+@@ -514,10 +527,7 @@
          switch (signal)
          {
          case CSinkDataProtocol::SAMPLE:
@@ -342,7 +373,7 @@
            return;
          default:
            break;
-@@ -573,6 +577,11 @@
+@@ -573,6 +583,11 @@
          {
          case CSinkControlProtocol::TIMEOUT:
            OutputSamples(&m_sampleOfSilence);
@@ -354,7 +385,7 @@
            if (m_extError)
            {
              m_sink->Deinitialize();
-@@ -896,7 +905,7 @@
+@@ -896,7 +911,7 @@
    }
  }
  
@@ -363,7 +394,7 @@
  {
    bool passthrough = (m_requestedFormat.m_dataFormat == AE_FMT_RAW);
  
-@@ -933,9 +942,26 @@
+@@ -933,9 +948,26 @@
    std::string device = dev.driver.empty() ? dev.name : dev.driver + ":" + dev.name;
  
    // WARNING: this changes format and does not use passthrough
@@ -391,7 +422,7 @@
  
    // try first device in out list
    if (!m_sink && !m_sinkInfoList.empty())
-@@ -970,6 +996,12 @@
+@@ -970,6 +1002,12 @@
      m_sinkFormat.m_dataFormat = AE_FMT_S32NE;
  #endif
  
@@ -404,7 +435,7 @@
    CLog::Log(LOGDEBUG, "CActiveAESink::OpenSink - {} Initialized:", m_sink->GetName());
    CLog::Log(LOGDEBUG, "  Output Device : {}", m_deviceFriendlyName);
    CLog::Log(LOGDEBUG, "  Sample Rate   : {}", m_sinkFormat.m_sampleRate);
-@@ -1002,6 +1034,40 @@
+@@ -1002,6 +1040,40 @@
    m_swapState = CHECK_SWAP;
  }
  
@@ -424,7 +455,7 @@
 +  }
 +  m_state = S_TOP_CONFIGURED_PLAY;
 +  m_extTimeout = 0ms;
-+  m_bStateMachineSelfTrigger = true;
++  m_bStateMachineSelfTrigger = pending != nullptr;
 +}
 +
 +void CActiveAESink::FailGuiSink(Message* pending)

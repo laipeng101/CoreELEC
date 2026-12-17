@@ -21,6 +21,8 @@ def between(source, start, end):
 # Exercise actual production predicates (including identical-format reopen)
 # and the ALSA hw_params sequence using libasound's in-process null device.
 predicate = between(ae, "bool CActiveAE::UseGuiSink(", "\n}") + "\n}"
+notify = between(ae, "        case CActiveAEControlProtocol::GUI_LATENCY:", "          [[fallthrough]];")
+notify = notify[notify.index("          if ("):].replace("return;", "return false;")
 configure = between(ae, "  const bool guiOnly = UseGuiSink(", "    FlushEngine();")
 geometry = between(alsa, "  snd_pcm_uframes_t periodSize, bufferSize;", "  /* set the format parameters */")
 minimum = between((root / "Sinks/AESinkALSA.h").read_text(), "#define AE_MIN_PERIODSIZE", "\n")
@@ -39,9 +41,17 @@ struct AEAudioFormat { int m_dataFormat=AE_FMT_FLOAT; Layout m_channelLayout; un
 struct CActiveAE {
   bool m_guiUnavailable=false, m_guiSink=false;
   vector<int> m_streams;
-  struct { bool lowLatencyMode=true; int guisoundmode=1; string driver="ALSA"; } m_settings;
+  struct { bool lowLatencyMode=true; int guisoundmode=1; string driver="ALSA", device="surround71:CARD=AMLAUGESOUND,DEV=0"; } m_settings;
+  bool GuiLatencyEnabled() const {return m_settings.lowLatencyMode;}
   bool UseGuiSink(const AEAudioFormat&,const AE::AESinkDevice&) const;
   bool CompareFormat(AEAudioFormat,AEAudioFormat){return true;}
+  bool refresh(AEAudioFormat m_sinkRequestFormat, bool m_extDrain=false, bool m_extDeferData=false) {
+    struct CAESinkFactory {
+      static AE::AESinkDevice ParseDevice(string name) {return {name,"ALSA"};}
+    };
+""" + notify + r"""
+    return true;
+  }
   bool needsOpen(AEAudioFormat m_sinkRequestFormat,AE::AESinkDevice dev){
     string m_currDevice=dev.name;
     auto m_sinkFormat=m_sinkRequestFormat,oldSinkRequestFormat=m_sinkRequestFormat;
@@ -74,10 +84,19 @@ int main() {
   AE::AESinkDevice d{"surround71:CARD=AMLAUGESOUND,DEV=0","ALSA"};
   for(unsigned rate:{44100u,48000u}){
     f.m_sampleRate=rate;
-    assert(e.needsOpen(f,d));
+    assert(e.needsOpen(f,d) && e.refresh(f));
+    assert(!e.refresh(f,true) && !e.refresh(f,false,true));
     e.m_guiSink=true;
+    assert(!e.refresh(f));
+    e.m_settings.lowLatencyMode=false;
+    assert(e.refresh(f));
+    e.m_settings.lowLatencyMode=true;
     assert(!e.needsOpen(f,d));
     e.m_streams={1};
+    assert(!e.refresh(f));
+    e.m_settings.lowLatencyMode=false;
+    assert(!e.refresh(f));
+    e.m_settings.lowLatencyMode=true;
     assert(e.needsOpen(f,d));
     e.m_guiSink=false;
     assert(!e.needsOpen(f,d)); // paused stream still exists

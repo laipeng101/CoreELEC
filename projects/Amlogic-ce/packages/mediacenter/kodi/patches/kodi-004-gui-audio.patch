@@ -150,7 +150,21 @@
  
 --- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
 +++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
-@@ -1123,6 +1123,24 @@
+@@ -591,6 +591,13 @@
+         bool streaming;
+         switch (signal)
+         {
++        case CActiveAEControlProtocol::GUI_LATENCY:
++          // This extra notification is only for an idle menu. Do not change
++          // a live stream's water level or interrupt a passthrough receiver.
++          if (!m_streams.empty() || m_extDrain || m_extDeferData ||
++              UseGuiSink(m_sinkRequestFormat, CAESinkFactory::ParseDevice(m_settings.device)) == m_guiSink)
++            return;
++          [[fallthrough]];
+         case CActiveAEControlProtocol::RECONFIGURE:
+         {
+           if (m_streams.empty())
+@@ -1123,6 +1130,24 @@
  
      if (gotMsg)
      {
@@ -175,7 +189,7 @@
        StateMachine(msg->signal, port, msg);
        if (!m_bStateMachineSelfTrigger)
        {
-@@ -1204,13 +1222,24 @@
+@@ -1204,13 +1229,24 @@
  
    const AESinkDevice dev = CAESinkFactory::ParseDevice(device);
  
@@ -202,7 +216,7 @@
      m_settings.driver = dev.driver;
      m_currDevice = dev.name;
      initSink = true;
-@@ -1457,7 +1486,7 @@
+@@ -1457,7 +1493,7 @@
    ConfigureLowLatency();
  
    // reset gui sounds
@@ -211,7 +225,7 @@
    {
      CServiceBroker::GetDataCacheCore().ResetAudioCache();
      if (m_settings.guisoundmode == AE_SOUND_ALWAYS ||
-@@ -1866,13 +1895,25 @@
+@@ -1866,13 +1902,33 @@
  
    const AESinkDevice dev = CAESinkFactory::ParseDevice(device);
  
@@ -222,14 +236,22 @@
  }
  
 -bool CActiveAE::InitSink()
++bool CActiveAE::GuiLatencyEnabled() const
++{
++  // A change during playback is deferred until we return to the menu.
++  return CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
++      CSettings::SETTING_AUDIOOUTPUT_LOWLATENCY);
++}
++
 +bool CActiveAE::UseGuiSink(const AEAudioFormat& format, const AE::AESinkDevice& device) const
 +{
 +  // PAUSESTREAM also sends STREAMING=false. Only the engine owns the stream list.
-+  return !m_guiUnavailable && m_streams.empty() && m_settings.lowLatencyMode &&
++  return !m_guiUnavailable && m_streams.empty() &&
 +         m_settings.guisoundmode != AE_SOUND_OFF && format.m_dataFormat == AE_FMT_FLOAT &&
 +         format.m_channelLayout.Count() == 2 &&
 +         (format.m_sampleRate == 44100 || format.m_sampleRate == 48000) &&
-+         device.driver == "ALSA" && device.name == "surround71:CARD=AMLAUGESOUND,DEV=0";
++         device.driver == "ALSA" && device.name == "surround71:CARD=AMLAUGESOUND,DEV=0" &&
++         GuiLatencyEnabled();
 +}
 +
 +bool CActiveAE::InitSink(bool guiOnly)
@@ -239,7 +261,7 @@
    config.format = m_sinkRequestFormat;
    config.stats = &m_stats;
    config.device = (m_sinkRequestFormat.m_dataFormat == AE_FMT_RAW) ? &m_settings.passthroughdevice :
-@@ -1901,6 +1942,9 @@
+@@ -1901,6 +1957,9 @@
      {
        m_sinkFormat = data->format;
        m_sinkHasVolume = data->hasVolume;
@@ -249,7 +271,7 @@
        m_stats.SetSinkCacheTotal(data->cacheTotal);
        m_stats.SetSinkLatency(data->latency);
        m_stats.SetCurrentSinkFormat(m_sinkFormat);
-@@ -2047,7 +2091,12 @@
+@@ -2047,7 +2106,12 @@
    const bool isTrueHDPassthrough =
        (m_mode == MODE_RAW && m_sinkFormat.m_streamInfo.m_type == CAEStreamInfo::STREAM_TYPE_TRUEHD);
  
@@ -263,19 +285,51 @@
    {
      // m_targetBufferLevel grows progressively from ~20ms (virtual zero buffer and zero latency)
      // to ~200 ms (nominal buffer and nominal latency), same as before.
+@@ -2941,9 +3005,10 @@
+   m_sink.EnumerateOutputDevices(devices, passthrough);
+ }
+ 
+-void CActiveAE::OnSettingsChange()
+-{
+-  m_controlPort.SendOutMessage(CActiveAEControlProtocol::RECONFIGURE);
++void CActiveAE::OnSettingsChange(bool guiLatencyOnly)
++{
++  m_controlPort.SendOutMessage(guiLatencyOnly ? CActiveAEControlProtocol::GUI_LATENCY
++                                            : CActiveAEControlProtocol::RECONFIGURE);
+ }
+ 
+ bool CActiveAE::SupportsRaw(AEAudioFormat &format)
 --- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.h
 +++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.h
-@@ -312,7 +312,8 @@
+@@ -102,6 +102,7 @@
+     APPFOCUSED,
+     KEEPCONFIG,
+     TIMEOUT,
++    GUI_LATENCY,
+   };
+   enum InSignal
+   {
+@@ -245,7 +246,7 @@
+   bool Suspend() override;
+   bool Resume() override;
+   bool IsSuspended() override;
+-  void OnSettingsChange();
++  void OnSettingsChange(bool guiLatencyOnly = false);
+ 
+   float GetVolume() override;
+   void SetVolume(const float volume) override;
+@@ -312,7 +313,9 @@
  protected:
    void Process() override;
    void StateMachine(int signal, Protocol *port, Message *msg);
 -  bool InitSink();
++  bool GuiLatencyEnabled() const;
 +  bool UseGuiSink(const AEAudioFormat& format, const AE::AESinkDevice& device) const;
 +  bool InitSink(bool guiOnly);
    void DrainSink();
    void UnconfigureSink();
    void Dispose();
-@@ -377,6 +378,8 @@
+@@ -377,6 +380,8 @@
    CActiveAESink m_sink;
    AEAudioFormat m_sinkFormat;
    AEAudioFormat m_sinkRequestFormat;
@@ -294,6 +348,15 @@
    settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_STEREOUPMIX);
    settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_AC3PASSTHROUGH);
    settingSet.insert(CSettings::SETTING_AUDIOOUTPUT_AC3TRANSCODE);
+@@ -355,7 +356,7 @@
+   if (setting->GetId() == CSettings::SETTING_AUDIOOUTPUT_G12BNATIVERATES)
+     m_audioEngine.SinkCapabilitiesChanged(); // Re-enumerate cached rates before reopening the sink.
+   else
+-    m_instance->m_audioEngine.OnSettingsChange();
++    m_audioEngine.OnSettingsChange(setting->GetId() == CSettings::SETTING_AUDIOOUTPUT_LOWLATENCY);
+ }
+ 
+ void CActiveAESettings::SettingOptionsAudioDevicesFiller(const SettingConstPtr& setting,
 --- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAESink.cpp
 +++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAESink.cpp
 @@ -257,6 +257,7 @@

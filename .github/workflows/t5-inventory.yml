@@ -1,0 +1,55 @@
+name: T5 source inventory
+on:
+  push:
+    branches: ['audit/p3i-t5-loc-b731b91']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned counter and archive reader
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+          mkdir bin coreelec-tree linux linux-stock
+          curl -fsSL --retry 3 https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz -o scc.tgz
+          echo 'c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b  scc.tgz' | sha256sum -c -
+          tar -xzf scc.tgz -C bin
+          bin/scc --version
+          git fetch --depth=1 origin b731b91eca13c32b977d0bd075956d3444e7ff2a
+          git archive b731b91eca13c32b977d0bd075956d3444e7ff2a | tar -xf - -C coreelec-tree
+      - name: Read verified firmware sources from run 24
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49867017977
+          artifact-ids: 17032738716
+          merge-multiple: true
+          digest-mismatch: error
+          path: inputs
+      - name: Expand exact inputs and both pinned kernels
+        run: |
+          tar --zstd -xf inputs/sources.tar.zst
+          for spec in linux:6e26178e55e887296d14a9150cfb8a29caa47872 linux-stock:7f42d6c3739b0d14a4cdaa61326b8accd9b8a116; do
+            dir=${spec%:*}
+            sha=${spec#*:}
+            git -C "$dir" init -q
+            git -C "$dir" fetch --depth=1 -q https://github.com/pannal/linux-amlogic.git "$sha"
+            git -C "$dir" checkout -q --detach "$sha"
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          done
+          df -h .
+      - name: Count package sources and language totals
+        run: python3 tools/t5-source-inventory.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t5-lines
+          path: reports/lines.json
+          if-no-files-found: error
+          retention-days: 14

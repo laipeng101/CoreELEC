@@ -99,41 +99,70 @@ inputs = [(name, owner(name)) for name in tracked
 # Freeze the v2 planner identity. Editing scheduling code alone must not
 # invalidate installed compilers. Bump the schema when tree semantics change.
 tracked["tools/p3i-plan.py"] = b"100644 blob c48ebc4b42f1f578064c129c3bc07440b65cef6f"
-hashes = {}
-for stage in ("host", "sdk", "llvm", "rust", "runtime", "cec", "platform", "kodi", "firmware"):
-    packages = names[stage].copy()
-    if stage in ("kodi", "firmware"):
-        packages |= names["platform"]
-    paths = set().union(*(extra.get(pkg, set()) for pkg in packages))
-    prefixes = tuple(path + "/" for path in paths)
-    digest = hashlib.sha256(b"noble-x64-armv8a-hardfloat-v2")
-    base = digest.copy()
-    for name, package in inputs:
-        if package is None or package in packages or name in paths or name.startswith(prefixes):
-            chunk = name.encode() + b"\0" + tracked[name]
-            digest.update(chunk)
-            # Only implementation patches and tests are replaceable. Recipe,
-            # archive, flags, SDK and dependencies still invalidate the base.
-            if not (package == "libcec" and (name.endswith(".patch") or "/tests/" in name)):
-                base.update(chunk)
-    if stage in ("platform", "kodi", "firmware"):
-        digest.update(tracked["tools/p3i-extras.sh"])
-        base.update(tracked["tools/p3i-extras.sh"])
-    if stage == "rust":
-        digest.update(tracked["tools/p3i-rust.sh"])
-    if stage in ("llvm", "rust", "runtime", "kodi", "firmware"):
-        digest.update(tracked["tools/p3i-payload.sh"])
-        base.update(tracked["tools/p3i-payload.sh"])
-    if stage in ("platform", "kodi", "firmware"):
-        # The previous, stricter key is safe only for this exact source tree.
-        hashes[stage + "_exact"] = digest.hexdigest()[:32]
-        digest = base
-    if stage == "cec":
-        base.update(b"cec-kit-v1")
-        hashes["kit"] = base.hexdigest()[:32]
-        digest.update(b"cec-overlay-v1")
-    hashes[stage] = digest.hexdigest()[:32]
-    print(stage, len(plans[stage]), hashes[stage])
+
+def fingerprints(tree):
+    hashes = {}
+    for stage in ("host", "sdk", "llvm", "rust", "runtime", "cec", "platform", "kodi", "firmware"):
+        packages = names[stage].copy()
+        if stage in ("kodi", "firmware"):
+            packages |= names["platform"]
+        paths = set().union(*(extra.get(pkg, set()) for pkg in packages))
+        prefixes = tuple(path + "/" for path in paths)
+        digest = hashlib.sha256(b"noble-x64-armv8a-hardfloat-v2")
+        base = digest.copy()
+        for name, package in inputs:
+            if package is None or package in packages or name in paths or name.startswith(prefixes):
+                chunk = name.encode() + b"\0" + tree[name]
+                digest.update(chunk)
+                # Only implementation patches and tests are replaceable. Recipe,
+                # archive, flags, SDK and dependencies still invalidate the base.
+                if not (package == "libcec" and (name.endswith(".patch") or "/tests/" in name)):
+                    base.update(chunk)
+        if stage in ("platform", "kodi", "firmware"):
+            digest.update(tree["tools/p3i-extras.sh"])
+            base.update(tree["tools/p3i-extras.sh"])
+        if stage == "rust":
+            digest.update(tree["tools/p3i-rust.sh"])
+        if stage in ("llvm", "rust", "runtime", "kodi", "firmware"):
+            digest.update(tree["tools/p3i-payload.sh"])
+            base.update(tree["tools/p3i-payload.sh"])
+        if stage in ("platform", "kodi", "firmware"):
+            # The previous, stricter key is safe only for this exact source tree.
+            hashes[stage + "_exact"] = digest.hexdigest()[:32]
+            digest = base
+        if stage == "cec":
+            base.update(b"cec-kit-v1")
+            hashes["kit"] = base.hexdigest()[:32]
+            digest.update(b"cec-overlay-v1")
+        hashes[stage] = digest.hexdigest()[:32]
+    return hashes
+
+
+hashes = fingerprints(tracked)
+for stage, rows in plans.items():
+    print(stage, len(rows), hashes[stage])
+
+if profile == "checks":
+    # Test the actual graph and tracked inputs, without changing the checkout.
+    def check_change(path, changed, stable):
+        keys = fingerprints({**tracked, path: tracked[path] + b"-probe"})
+        unexpected = [s for s in changed if hashes[s] == keys[s]]
+        unexpected += [s for s in stable if hashes[s] != keys[s]]
+        if unexpected:
+            raise SystemExit(f"Wrong invalidation for {path}: {unexpected}")
+        print("Verified checkpoint boundaries:", path)
+
+    compilers = ("host", "sdk", "llvm", "rust")
+    for prefix in ("packages/devel/libcec/patches/", "projects/Amlogic-ce/patches/libcec/"):
+        patch = next(k for k in tracked if k.startswith(prefix) and k.endswith(".patch"))
+        check_change(patch, ("cec", "kodi_exact", "firmware_exact"),
+                     compilers + ("runtime", "kit", "platform", "kodi", "firmware"))
+    check_change("packages/devel/libcec/package.mk",
+                 ("kit", "cec", "platform", "kodi", "firmware"), compilers)
+    check_change("projects/Amlogic-ce/packages/multimedia/libdovi/package.mk",
+                 ("runtime", "kodi"), compilers + ("kit", "platform"))
+    check_change("packages/lang/llvm/package.mk",
+                 ("llvm", "rust", "runtime"), ("host", "sdk", "kit", "cec"))
 
 selected = profile if profile in ("cec", "llvm") else "firmware"
 (temp / "plan.json").write_bytes((temp / (selected + ".json")).read_bytes())

@@ -98,9 +98,9 @@ SONAME or CMake and pkg-config metadata invalidate Kodi. Changes to the
 recipe or toolchain also invalidate the kit and base trees. Keep `cold`
 available for changes to build semantics or ABI outside these checks.
 
-New source archives last 14 days. The `sources` profile always queries the servers.
+New source archives last 30 days. The `sources` profile always queries the servers.
 Jobs pass verified build trees or package files by artifact ID. Reuse requires the same branch, workflow and input fingerprint, with at
-least a day left on an artifact. Host, SDK, LLVM, Rust and libdovi checkpoints last 90 days. Platform, driver and Kodi checkpoints last 30 days. Reusing a checkpoint during its last week renews it when at least a day remains. A libdovi hit bypasses Rust entirely. Run `rust` to verify its separate cache. Compiler object caches are optional.
+least a day left on an artifact. Host, SDK, LLVM, Rust and libdovi checkpoints last 90 days. Platform, driver and Kodi checkpoints last 30 days. Reusing a checkpoint during its last week renews it when at least a day remains. A libdovi hit bypasses both LLVM and Rust. The standalone `cec` profile bypasses the host and SDK jobs when the kit exists. Run `rust` to verify its separate cache. Compiler object caches are optional.
 Select `cold` for a clean rebuild without reading old checkpoints or compiler
 caches. Inspect the dependency plans and package logs on failure. Retry a
 transient error with **Re-run failed jobs** while upstream artifacts exist.

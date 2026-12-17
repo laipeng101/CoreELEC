@@ -58,6 +58,12 @@ jobs:
       PROFILE: ${{ inputs.profile || 'checks' }}
     outputs:
       keys: ${{ steps.plan.outputs.keys }}
+      kit: ${{ steps.kit.outputs.id }}
+      kit_run: ${{ steps.kit.outputs.run }}
+      dovi: ${{ steps.dovi.outputs.id }}
+      dovi_run: ${{ steps.dovi.outputs.run }}
+      renew_sources: ${{ steps.saved.outputs.renew }}
+      source_name: ${{ steps.saved.outputs.name }}
       sources: ${{ steps.saved.outputs.id || steps.input.outputs.artifact-id }}
       source_run: ${{ steps.saved.outputs.run || github.run_id }}
     steps:
@@ -79,9 +85,27 @@ jobs:
           ./scripts/unpack kodi
           ./scripts/unpack linux
           grep -F iButtonRepeatDelayMs build.*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
+      - name: Skip the SDK bootstrap when the standalone kit exists
+        id: kit
+        if: env.PROFILE == 'cec'
+        env:
+          STAGE: kit
+          COLD: ${{ inputs.cold }}
+          CHECKPOINT: t5-kit-${{ fromJSON(steps.plan.outputs.keys).kit }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/p3i-lookup.sh
+      - name: Skip the compiler chain when libdovi is ready
+        id: dovi
+        if: contains(fromJSON('["kodi","t5","vsdb","both"]'), env.PROFILE)
+        env:
+          STAGE: runtime
+          COLD: ${{ inputs.cold }}
+          CHECKPOINT: t5-runtime-${{ fromJSON(steps.plan.outputs.keys).runtime }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/p3i-lookup.sh
       - name: Look up matching source inputs
         id: saved
-        if: env.PROFILE != 'checks' && env.PROFILE != 'sources'
+        if: env.PROFILE != 'checks' && env.PROFILE != 'sources' && !steps.kit.outputs.id
         env:
           STAGE: inputs
           COLD: ${{ inputs.cold }}
@@ -105,27 +129,27 @@ jobs:
           bash tools/p3i-lookup.sh
           if grep -q '^id=' "$GITHUB_OUTPUT"; then echo "Using verified $scope sources" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Fetch pinned add-ons and DVD sources
-        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks' && env.PROFILE != 'cec' && env.PROFILE != 'llvm'
+        if: steps.saved.outputs.id == '' && !steps.kit.outputs.id && env.PROFILE != 'checks' && env.PROFILE != 'cec' && env.PROFILE != 'llvm'
         run: bash tools/p3i-extras.sh
       - name: Fetch planned packages with T5 checksum checks
-        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks'
+        if: steps.saved.outputs.id == '' && !steps.kit.outputs.id && env.PROFILE != 'checks'
         run: |
           if [[ $PROFILE == cec ]]; then bash tools/p3i-sources.sh kernel; fi
           bash tools/p3i-prefetch.sh
       - name: Prepare immutable inputs
         shell: bash
-        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks' && env.PROFILE != 'sources'
+        if: steps.saved.outputs.id == '' && !steps.kit.outputs.id && env.PROFILE != 'checks' && env.PROFILE != 'sources'
         run: |
           cp "$RUNNER_TEMP/goals" sources/.p3i-goals
           tar -cf - sources | zstd -T2 -2 -o "$RUNNER_TEMP/sources.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: input
-        if: steps.saved.outputs.id == '' && env.PROFILE != 'checks' && env.PROFILE != 'sources'
+        if: steps.saved.outputs.id == '' && !steps.kit.outputs.id && env.PROFILE != 'checks' && env.PROFILE != 'sources'
         with:
           name: ${{ steps.saved.outputs.name }}
           path: ${{ runner.temp }}/sources.tar.zst
           compression-level: 0
-          retention-days: 14
+          retention-days: 30
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.plan.outcome == 'success'
@@ -147,9 +171,33 @@ jobs:
           path: ${{ runner.temp }}/diagnostics/
           retention-days: 5
           if-no-files-found: warn
+  refresh_sources:
+    needs: [prepare, lint, cec]
+    if: needs.prepare.outputs.renew_sources == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: renew-${{ needs.prepare.outputs.source_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.source_run }}
+          artifact-ids: ${{ needs.prepare.outputs.sources }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/input
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ needs.prepare.outputs.source_name }}
+          path: ${{ runner.temp }}/input/sources.tar.zst
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
   host:
     needs: [prepare, lint, cec]
-    if: github.event_name == 'workflow_dispatch' && inputs.profile != 'checks' && inputs.profile != 'sources'
+    if: github.event_name == 'workflow_dispatch' && inputs.profile != 'checks' && inputs.profile != 'sources' && !needs.prepare.outputs.kit
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: host
@@ -171,7 +219,7 @@ jobs:
       upstream_run: ${{ needs.host.outputs.run }}
   llvm:
     needs: [prepare, host]
-    if: inputs.profile != 'cec' && inputs.profile != 'drivers'
+    if: inputs.profile != 'cec' && inputs.profile != 'drivers' && !needs.prepare.outputs.dovi
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: llvm
@@ -182,8 +230,11 @@ jobs:
       upstream: ${{ needs.host.outputs.id }}
       upstream_run: ${{ needs.host.outputs.run }}
   cec_arm:
-    needs: [prepare, sdk]
-    if: contains(fromJSON('["cec","kodi","vsdb","t5","both"]'), inputs.profile)
+    needs: [prepare, lint, cec, sdk]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.lint.result == 'success' &&
+      needs.cec.result == 'success' && (needs.prepare.outputs.kit || needs.sdk.result == 'success') &&
+      contains(fromJSON('["cec","kodi","vsdb","t5","both"]'), inputs.profile)
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: cec
@@ -192,8 +243,9 @@ jobs:
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
-      upstream: ${{ needs.sdk.outputs.id }}
-      upstream_run: ${{ needs.sdk.outputs.run }}
+      upstream: ${{ needs.prepare.outputs.kit || needs.sdk.outputs.id }}
+      upstream_run: ${{ needs.prepare.outputs.kit_run || needs.sdk.outputs.run }}
+      kit_ready: ${{ needs.prepare.outputs.kit != '' }}
   platform:
     needs: [prepare, sdk]
     if: inputs.profile != 'cec' && inputs.profile != 'rust'
@@ -224,6 +276,9 @@ jobs:
       payload_run: ${{ needs.llvm.outputs.run }}
   kodi:
     needs: [prepare, platform, runtime, cec_arm]
+    if: >-
+      !cancelled() && needs.platform.result == 'success' && needs.cec_arm.result == 'success' &&
+      (needs.prepare.outputs.dovi || needs.runtime.result == 'success')
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: kodi
@@ -236,8 +291,8 @@ jobs:
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.platform.outputs.id }}
       upstream_run: ${{ needs.platform.outputs.run }}
-      payload: ${{ needs.runtime.outputs.id }}
-      payload_run: ${{ needs.runtime.outputs.run }}
+      payload: ${{ needs.prepare.outputs.dovi || needs.runtime.outputs.id }}
+      payload_run: ${{ needs.prepare.outputs.dovi_run || needs.runtime.outputs.run }}
       components: ${{ inputs.profile == 'kodi' }}
   drivers_t5:
     needs: [prepare, platform]
@@ -255,6 +310,9 @@ jobs:
       upstream_run: ${{ needs.platform.outputs.run }}
   firmware_t5:
     needs: [prepare, drivers_t5, kodi, cec_arm]
+    if: >-
+      !cancelled() && needs.drivers_t5.result == 'success' && needs.kodi.result == 'success' &&
+      needs.cec_arm.result == 'success'
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: firmware
@@ -285,6 +343,9 @@ jobs:
       upstream_run: ${{ needs.platform.outputs.run }}
   firmware_vsdb:
     needs: [prepare, drivers_vsdb, kodi, cec_arm]
+    if: >-
+      !cancelled() && needs.drivers_vsdb.result == 'success' && needs.kodi.result == 'success' &&
+      needs.cec_arm.result == 'success'
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: firmware

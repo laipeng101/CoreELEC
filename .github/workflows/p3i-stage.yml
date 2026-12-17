@@ -8,6 +8,9 @@ on:
       fingerprint:
         type: string
         required: true
+      kit_ready:
+        type: boolean
+        default: false
       kit_key:
         type: string
         default: ''
@@ -103,7 +106,7 @@ jobs:
           path: ${{ runner.temp }}/renew
       - name: Find the ARM SDK with libCEC prerequisites
         id: kit
-        if: inputs.stage == 'cec' && !steps.reuse.outputs.id
+        if: inputs.stage == 'cec' && !steps.reuse.outputs.id && !inputs.kit_ready
         env:
           GH_TOKEN: ${{ github.token }}
           STAGE: kit
@@ -193,7 +196,7 @@ jobs:
           fi
           rm "$payload"
       - name: Download validated sources
-        if: "!steps.reuse.outputs.id && !steps.kit.outputs.id"
+        if: "!steps.reuse.outputs.id && !steps.kit.outputs.id && !inputs.kit_ready"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
@@ -203,7 +206,7 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/input
       - name: Restore sources and select the kernel
-        if: "!steps.reuse.outputs.id && !steps.kit.outputs.id"
+        if: "!steps.reuse.outputs.id && !steps.kit.outputs.id && !inputs.kit_ready"
         run: |
           tar --zstd -xf "$RUNNER_TEMP/input/sources.tar.zst"
           rm "$RUNNER_TEMP/input/sources.tar.zst"
@@ -220,13 +223,13 @@ jobs:
           key: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}-
           restore-keys: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-
       - name: Prepare isolated libCEC dependencies on a kit miss
-        if: inputs.stage == 'cec' && !steps.reuse.outputs.id && !steps.kit.outputs.id
+        if: inputs.stage == 'cec' && !steps.reuse.outputs.id && !steps.kit.outputs.id && !inputs.kit_ready
         run: |
           bash tools/p3i-cec.sh kit
           mkdir "$RUNNER_TEMP/kit"
           mv "$RUNNER_TEMP/kit.tar.zst" "$RUNNER_TEMP/kit/tree.tar.zst"
       - name: Save the ARM kit without libCEC itself
-        if: inputs.stage == 'cec' && !steps.reuse.outputs.id && !steps.kit.outputs.id
+        if: inputs.stage == 'cec' && !steps.reuse.outputs.id && !steps.kit.outputs.id && !inputs.kit_ready
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: t5-kit-${{ inputs.kit_key }}

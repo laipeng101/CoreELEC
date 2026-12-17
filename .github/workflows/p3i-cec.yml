@@ -58,6 +58,7 @@ jobs:
       PROFILE: ${{ inputs.profile || 'checks' }}
     outputs:
       keys: ${{ steps.plan.outputs.keys }}
+      members: ${{ steps.plan.outputs.members }}
       kit: ${{ steps.kit.outputs.id }}
       kit_run: ${{ steps.kit.outputs.run }}
       dovi: ${{ steps.dovi.outputs.id }}
@@ -209,7 +210,7 @@ jobs:
     env:
       STAGE: inputs
       COLD: ${{ inputs.cold }}
-      CHECKPOINT: pack-v1-${{ needs.prepare.outputs.source_name }}
+      CHECKPOINT: pack-v2-${{ needs.prepare.outputs.source_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -228,11 +229,17 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: ${{ runner.temp }}/input
-      - name: Keep the libdovi import and Estuary unpack dependencies
+      - name: Preserve local checkout, stamp and unpack dependencies
         if: "!steps.saved.outputs.id"
+        env:
+          MEMBERS: ${{ needs.prepare.outputs.members }}
         run: |
+          jq -er '.[] | "sources/" + .' <<< "$MEMBERS" > "$RUNNER_TEMP/pack.list"
           tar --zstd -xf "$RUNNER_TEMP/input/sources.tar.zst" \
-            sources/{.p3i-goals,libdovi,kodi,commons-lang3,commons-text,groovy}
+            sources/.p3i-goals --verbatim-files-from -T "$RUNNER_TEMP/pack.list"
+          for dir in src language; do
+            test -d "sources/service.coreelec.settings/service.coreelec.settings-local/$dir"
+          done
           test -s sources/kodi/t5-addons/repository.p3i/addon.xml
           tar -cf - sources | zstd -T2 -2 -o "$RUNNER_TEMP/sources.tar.zst"
           ls -lh "$RUNNER_TEMP"/{input/,}sources.tar.zst

@@ -82,6 +82,9 @@ paths = subprocess.check_output(["bash", "-ec", """
 . config/options ""
 for pkg in "$@"; do
   ( source_package "$pkg" >/dev/null
+    if [[ $PKG_URL == "file://$ROOT/sources/"* ]]; then
+      printf '@local\\t%s\\n' "${PKG_URL#file://"$ROOT"/}"
+    fi
     for path in "$PKG_DIR" $PKG_NEED_UNPACK; do
       printf '%s\\t%s\\n' "$pkg" "${path#"$ROOT"/}"
     done )
@@ -91,6 +94,16 @@ extra = {}
 for line in paths.splitlines():
     package, path = line.split("\t", 1)
     extra.setdefault(package, set()).add(path.rstrip("/"))
+# Installation rechecks stamps even for built packages. These stamps can
+# depend on local source checkouts outside the ordinary unpack dependencies.
+release = {"libdovi", "kodi", *image["kodi:target"]["unpacks"]}
+for paths in extra.values():
+    for path in paths:
+        if path.startswith("sources/"):
+            release.add(path.split("/")[1])
+if "service.coreelec.settings" not in release:
+    raise SystemExit("Missing CoreELEC-settings stamp inputs")
+print("Release inputs:", *sorted(release))
 common = {"tools/p3i-env.sh", "tools/p3i-runner.sh", "tools/p3i-sources.sh",
           "tools/p3i-stage.sh", "tools/p3i-trim.sh", "tools/p3i-plan.py"}
 inputs = [(name, owner(name)) for name in tracked
@@ -167,4 +180,5 @@ if profile == "checks":
 selected = profile if profile in ("cec", "llvm") else "firmware"
 (temp / "plan.json").write_bytes((temp / (selected + ".json")).read_bytes())
 with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+    print("members=" + json.dumps(sorted(release)), file=out)
     print("keys=" + json.dumps(hashes, separators=(",", ":")), file=out)

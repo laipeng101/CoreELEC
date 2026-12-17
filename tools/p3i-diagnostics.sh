@@ -10,6 +10,8 @@ for dir in build.CoreELEC-*/.threads; do
   cp "$dir"/{joblog,plan,plan.json} "$dest/"
   while read -r name logfile; do
     pkg=${name%%:*}
+    # Artifact paths cannot contain the package:target separator.
+    name=${name//:/-}
     [[ -f $logfile ]] && cp "$logfile" "$dest/$name.log"
     for config in build.CoreELEC-*/build/"$pkg"-*/.*/config.log; do
       [[ -f $config ]] && cp "$config" "$dest/$name-$(basename "$(dirname "$config")").log"

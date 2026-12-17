@@ -99,7 +99,7 @@ recipe or toolchain also invalidate the kit and base trees. Keep `cold`
 available for changes to build semantics or ABI outside these checks.
 
 For final packaging the workflow extracts libdovi, Kodi, the pinned add-ons
-and Estuary's unpack dependencies from the verified archive once. Both images
+and local checkouts used by unpack and stamp checks from the verified archive once. Both images
 share that subset. A cold build still uses all source archives.
 New source archives last 30 days. The `sources` profile always queries the servers.
 Jobs pass verified build trees or package files by artifact ID. Reuse requires the same branch, workflow and input fingerprint, with at

@@ -60,11 +60,13 @@ case "$1" in
       kodi) bash "$0" kodi-input ;;
       *) exit 2 ;;
     esac ;;
-  kodi|kodi-input)
+  kodi|kodi-input|kodi-bundle)
     check_lib build.CoreELEC-*/install_pkg/libcec-*
     check_kodi build.CoreELEC-*/install_pkg/kodi-aml-*
-    grep -F 'iButtonRepeatDelayMs = GetSettingInt("double_tap_timeout_ms")' \
+    if [[ $1 != kodi-bundle ]]; then
+      grep -F 'iButtonRepeatDelayMs = GetSettingInt("double_tap_timeout_ms")' \
       build.CoreELEC-*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
+    fi
     [[ $1 == kodi-input ]] && exit 0
     mkdir -p target
     tar -cf target/T5-ARM-components.tar -C "$(echo build.CoreELEC-*/install_pkg)" \

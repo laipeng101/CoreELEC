@@ -33,11 +33,11 @@ on `p3i-t5-libcec8`. Pushes use `checks` and skip Markdown-only changes.
 | --- | --- |
 | `checks` | Workflow and script validation, host libCEC build and tests, HDMI address regression, T5 package plans and patch application |
 | `sources` | Also fetch the image plan through T5's package downloader, verify the T5 add-ons and Kodi DVD archives |
-| `cec` | Cross-build the ARM libCEC library and client with the T5 toolchain |
+| `cec` | Build or retrieve the ARM library and clients using the standalone libCEC kit |
 | `llvm` | Build the host tools and LLVM payload for the Rust compiler |
 | `rust` | Build or restore Rust and Cargo, compile an ARM probe and rebuild libdovi |
 | `drivers` | Prepare both kernel and driver trees, omitting the Rust and Kodi target builds |
-| `kodi` | Build the ARM Kodi executable with libCEC and publish the components for inspection |
+| `kodi` | Build or reuse the ARM Kodi executable with the selected libCEC and publish the components for inspection |
 | `t5` | Build an update with the original T5 kernel |
 | `vsdb` | Build an update with the [HDMI VSDB correction](https://github.com/pannal/linux-amlogic/commit/6e26178e55e887296d14a9150cfb8a29caa47872) |
 | `both` | Build Kodi once and use the same checkpoint for the two firmware variants |
@@ -65,6 +65,11 @@ flowchart LR
     host --> llvm[LLVM]
     sdk --> runtime[Rust and libdovi]
     llvm --> runtime
+    sdk --> kit[libCEC kit]
+    kit --> cec[ARM libCEC]
+    cec --> kodi
+    cec --> first
+    cec --> second
     sdk --> platform[Platform and Kodi dependencies]
     platform --> kodi[Kodi]
     runtime --> kodi
@@ -83,6 +88,15 @@ its own modules. The two images use one Kodi installation and one libCEC.
 The runtime job combines the SDK with only LLVM's extra files. Cargo exports
 libdovi's staged files to the regular package installer. The packaging jobs
 check kernel source, packaged binaries, add-on manifests and checksums.
+
+The ARM kit contains the SDK, systemd and SWIG without libCEC. It lasts
+90 days. After a patch edit, `cec` uses the kit and compiler cache. The
+full profiles share the same libCEC output. Before linking or packaging,
+[the importer](tools/p3i-cec.sh) replaces the stripped package, sysroot
+and build stamp together. Changes to installed headers, exported symbols,
+SONAME or CMake and pkg-config metadata invalidate Kodi. Changes to the
+recipe or toolchain also invalidate the kit and base trees. Keep `cold`
+available for changes to build semantics or ABI outside these checks.
 
 New source archives last 14 days. The `sources` profile always queries the servers.
 Jobs pass verified build trees or package files by artifact ID. Reuse requires the same branch, workflow and input fingerprint, with at

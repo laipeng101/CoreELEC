@@ -8,6 +8,18 @@ on:
       fingerprint:
         type: string
         required: true
+      kit_key:
+        type: string
+        default: ''
+      exact:
+        type: string
+        default: ''
+      cec_id:
+        type: string
+        default: ''
+      cec_run:
+        type: string
+        default: ''
       rust_key:
         type: string
         default: ''
@@ -39,6 +51,8 @@ on:
         type: boolean
         default: false
     outputs:
+      abi:
+        value: ${{ jobs.build.outputs.abi }}
       id:
         value: ${{ jobs.build.outputs.id }}
       run:
@@ -54,6 +68,7 @@ jobs:
       group: t5-${{ github.ref }}-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}
       cancel-in-progress: false
     outputs:
+      abi: ${{ steps.lib.outputs.abi }}
       id: ${{ steps.reuse.outputs.id || steps.publish.outputs.artifact-id }}
       run: ${{ steps.reuse.outputs.run || github.run_id }}
     env:
@@ -68,15 +83,16 @@ jobs:
       - run: bash tools/p3i-env.sh
       - name: Find a verified checkpoint for these inputs
         id: reuse
-        if: "!inputs.components"
+        if: inputs.stage != 'runtime' || !inputs.components
         env:
+          EXACT_CHECKPOINT: ${{ inputs.exact && format('t5-{0}-{1}', inputs.stage, inputs.exact) || '' }}
           GH_TOKEN: ${{ github.token }}
         run: bash tools/p3i-lookup.sh
       - name: Record checkpoint reuse
         if: steps.reuse.outputs.id
         run: echo "[$CHECKPOINT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ steps.reuse.outputs.run }}/artifacts/${{ steps.reuse.outputs.id }})" >> "$GITHUB_STEP_SUMMARY"
-      - name: Refresh active checkpoints with less than a week remaining
-        if: steps.reuse.outputs.renew == 'true'
+      - name: Download checkpoints for renewal or component export
+        if: steps.reuse.outputs.id && (steps.reuse.outputs.renew == 'true' || inputs.stage == 'cec' || inputs.components)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
@@ -85,6 +101,14 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: ${{ runner.temp }}/renew
+      - name: Find the ARM SDK with libCEC prerequisites
+        id: kit
+        if: inputs.stage == 'cec' && !steps.reuse.outputs.id
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: kit
+          CHECKPOINT: t5-kit-${{ inputs.kit_key }}
+        run: bash tools/p3i-lookup.sh
       - name: Prepare host
         if: "!steps.reuse.outputs.id"
         run: |
@@ -98,8 +122,8 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.upstream_run }}
-          artifact-ids: ${{ inputs.upstream }}
+          run-id: ${{ steps.kit.outputs.run || inputs.upstream_run }}
+          artifact-ids: ${{ steps.kit.outputs.id || inputs.upstream }}
           merge-multiple: true
           digest-mismatch: error
           path: ${{ runner.temp }}/checkpoint
@@ -116,6 +140,25 @@ jobs:
             *) exit 2 ;;
           esac
           bash tools/p3i-verify.sh checkpoint "$parent"
+      - name: Download the selected ARM libCEC
+        if: inputs.cec_id && (!steps.reuse.outputs.id || inputs.components)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.cec_run }}
+          artifact-ids: ${{ inputs.cec_id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/cec
+      - name: Replace the base libCEC before linking or checking image hashes
+        if: (inputs.stage == 'kodi' || inputs.stage == 'firmware') && !steps.reuse.outputs.id
+        run: bash tools/p3i-cec.sh import
+      - name: Export components with a matching cached Kodi
+        if: inputs.stage == 'kodi' && steps.reuse.outputs.id && inputs.components
+        run: |
+          tar --zstd -xf "$RUNNER_TEMP/renew/tree.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/cec/tree.tar.zst"
+          bash tools/p3i-verify.sh kodi-bundle
       - name: Download the matching LLVM or libdovi payload
         if: "!steps.reuse.outputs.id && inputs.payload != ''"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -150,7 +193,7 @@ jobs:
           fi
           rm "$payload"
       - name: Download validated sources
-        if: "!steps.reuse.outputs.id"
+        if: "!steps.reuse.outputs.id && !steps.kit.outputs.id"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
@@ -160,13 +203,13 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/input
       - name: Restore sources and select the kernel
-        if: "!steps.reuse.outputs.id"
+        if: "!steps.reuse.outputs.id && !steps.kit.outputs.id"
         run: |
           tar --zstd -xf "$RUNNER_TEMP/input/sources.tar.zst"
           rm "$RUNNER_TEMP/input/sources.tar.zst"
           mv sources/.p3i-goals "$RUNNER_TEMP/goals"
           case "$STAGE" in
-            host|llvm) ;;
+            host|llvm|cec) ;;
             *) bash tools/p3i-sources.sh kernel ;;
           esac
           df -h .
@@ -176,6 +219,21 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}-
           restore-keys: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-
+      - name: Prepare isolated libCEC dependencies on a kit miss
+        if: inputs.stage == 'cec' && !steps.reuse.outputs.id && !steps.kit.outputs.id
+        run: |
+          bash tools/p3i-cec.sh kit
+          mkdir "$RUNNER_TEMP/kit"
+          mv "$RUNNER_TEMP/kit.tar.zst" "$RUNNER_TEMP/kit/tree.tar.zst"
+      - name: Save the ARM kit without libCEC itself
+        if: inputs.stage == 'cec' && !steps.reuse.outputs.id && !steps.kit.outputs.id
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t5-kit-${{ inputs.kit_key }}
+          path: ${{ runner.temp }}/kit/tree.tar.zst
+          retention-days: 90
+          compression-level: 0
+          if-no-files-found: error
       - name: Find Rust independently of libdovi
         if: inputs.stage == 'runtime' && !steps.reuse.outputs.id
         id: rust
@@ -215,6 +273,20 @@ jobs:
             sha256sum -c "$RUNNER_TEMP/before-release.sha256"
             cat "$RUNNER_TEMP/before-release.sha256" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Verify ARM libCEC and derive Kodi interface key
+        id: lib
+        if: inputs.stage == 'cec'
+        env:
+          REUSED: ${{ steps.reuse.outputs.id }}
+        run: |
+          if [[ -n $REUSED ]]; then
+            mkdir -p "$RUNNER_TEMP/cec"
+            cp "$RUNNER_TEMP/renew/tree.tar.zst" "$RUNNER_TEMP/cec/"
+            bash tools/p3i-cec.sh inspect
+          else
+            bash tools/p3i-cec.sh export
+            cp "$RUNNER_TEMP/cec/tree.tar.zst" "$RUNNER_TEMP/"
+          fi
       - name: Summarize compiler cache
         if: "!cancelled() && steps.compile.outcome != 'skipped'"
         run: |
@@ -242,7 +314,7 @@ jobs:
             -cf - build.CoreELEC-* | zstd -T2 -2 -o "$RUNNER_TEMP/tree.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: publish
-        if: "(!steps.reuse.outputs.id || steps.reuse.outputs.renew == 'true') && inputs.stage != 'firmware' && inputs.stage != 'cec'"
+        if: "(!steps.reuse.outputs.id || steps.reuse.outputs.renew == 'true') && inputs.stage != 'firmware'"
         with:
           name: ${{ env.CHECKPOINT }}
           path: ${{ runner.temp }}/${{ steps.reuse.outputs.renew == 'true' && 'renew/' || '' }}tree.tar.zst
@@ -250,7 +322,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: "!steps.reuse.outputs.id && (inputs.stage == 'firmware' || inputs.stage == 'cec' || inputs.stage == 'kodi')"
+        if: inputs.stage == 'firmware' || inputs.stage == 'cec' || (inputs.stage == 'kodi' && (!steps.reuse.outputs.id || inputs.components))
         with:
           name: P3i-T5-ng-arm-libCEC8-${{ inputs.stage }}-${{ inputs.variant }}-${{ github.run_attempt }}
           path: target/*.tar*

@@ -44,6 +44,10 @@ if plans["rust"].keys() - plans["sdk"].keys() - plans["llvm"].keys() != {
 }:
     raise SystemExit("Review incremental Rust toolchain contents")
 image = plans["firmware"]
+if {k for k, row in image.items() if "libcec:target" in row["wants"]} != {"kodi:target"}:
+    raise SystemExit("Review downstream consumers before reusing CEC-independent trees")
+if set(plans["cec"]["libcec:target"]["wants"]) != {"systemd:target", "swig:host", "toolchain:target"}:
+    raise SystemExit("Review libCEC build kit dependencies")
 required = {"libcec:target", "libdovi:target", "kodi:target", "linux:target"}
 if not required <= image.keys():
     raise SystemExit("Missing required packages from the image plan")
@@ -51,7 +55,7 @@ if plans["llvm"].keys() - plans["host"].keys() != {"llvm:host"}:
     raise SystemExit("Review LLVM host dependencies before exporting its files")
 # Build only the independent side of the graph. Exclude all transitive users
 # of LLVM and libdovi, and all kernel modules outside Kodi's own dependencies.
-selected = "kodi" if profile == "kodi" else "firmware"
+selected = "firmware"
 nodes = plans[selected]
 blocked = {"llvm:host", "libdovi:target", "kodi:target", "linux:target"}
 while True:
@@ -103,19 +107,35 @@ for stage in ("host", "sdk", "llvm", "rust", "runtime", "cec", "platform", "kodi
     paths = set().union(*(extra.get(pkg, set()) for pkg in packages))
     prefixes = tuple(path + "/" for path in paths)
     digest = hashlib.sha256(b"noble-x64-armv8a-hardfloat-v2")
+    base = digest.copy()
     for name, package in inputs:
         if package is None or package in packages or name in paths or name.startswith(prefixes):
-            digest.update(name.encode() + b"\0" + tracked[name])
+            chunk = name.encode() + b"\0" + tracked[name]
+            digest.update(chunk)
+            # Only implementation patches and tests are replaceable. Recipe,
+            # archive, flags, SDK and dependencies still invalidate the base.
+            if not (package == "libcec" and (name.endswith(".patch") or "/tests/" in name)):
+                base.update(chunk)
     if stage in ("platform", "kodi", "firmware"):
         digest.update(tracked["tools/p3i-extras.sh"])
+        base.update(tracked["tools/p3i-extras.sh"])
     if stage == "rust":
         digest.update(tracked["tools/p3i-rust.sh"])
     if stage in ("llvm", "rust", "runtime", "kodi", "firmware"):
         digest.update(tracked["tools/p3i-payload.sh"])
+        base.update(tracked["tools/p3i-payload.sh"])
+    if stage in ("platform", "kodi", "firmware"):
+        # The previous, stricter key is safe only for this exact source tree.
+        hashes[stage + "_exact"] = digest.hexdigest()[:32]
+        digest = base
+    if stage == "cec":
+        base.update(b"cec-kit-v1")
+        hashes["kit"] = base.hexdigest()[:32]
+        digest.update(b"cec-overlay-v1")
     hashes[stage] = digest.hexdigest()[:32]
     print(stage, len(plans[stage]), hashes[stage])
 
-selected = profile if profile in ("cec", "kodi", "llvm") else "firmware"
+selected = profile if profile in ("cec", "llvm") else "firmware"
 (temp / "plan.json").write_bytes((temp / (selected + ".json")).read_bytes())
 with open(os.environ["GITHUB_OUTPUT"], "a") as out:
     print("keys=" + json.dumps(hashes, separators=(",", ":")), file=out)

@@ -73,8 +73,9 @@ jobs:
           if git grep -n -F 'libcec.so.6' -- 'projects/**/kodi-config'; then exit 1; fi
       - name: Check external source pins and patches
         run: |
-          bash tools/p3i-sources.sh
           ./scripts/unpack libcec
+          if [[ $PROFILE == cec ]]; then exit 0; fi
+          bash tools/p3i-sources.sh
           ./scripts/unpack kodi
           ./scripts/unpack linux
           grep -F iButtonRepeatDelayMs build.*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
@@ -90,10 +91,14 @@ jobs:
         shell: bash
         run: |
           case "$PROFILE" in
-            llvm|cec|kodi) scope=$PROFILE ;;
+            llvm) scope=llvm ;;
+            cec) scope=kit ;;
             *) scope=firmware ;;
           esac
           CHECKPOINT="inputs-$scope-$(jq -er --arg stage "$scope" '.[$stage]' <<< "$KEYS")-$TRANSPORT"
+          if [[ $scope == firmware ]]; then
+            export EXACT_CHECKPOINT="inputs-firmware-$(jq -er '.firmware_exact' <<< "$KEYS")-$TRANSPORT"
+          fi
           echo "name=$CHECKPOINT" >> "$GITHUB_OUTPUT"
           export CHECKPOINT
           bash tools/p3i-lookup.sh
@@ -103,7 +108,9 @@ jobs:
         run: bash tools/p3i-extras.sh
       - name: Fetch planned packages with T5 checksum checks
         if: steps.saved.outputs.id == '' && env.PROFILE != 'checks'
-        run: bash tools/p3i-prefetch.sh
+        run: |
+          if [[ $PROFILE == cec ]]; then bash tools/p3i-sources.sh kernel; fi
+          bash tools/p3i-prefetch.sh
       - name: Prepare immutable inputs
         shell: bash
         if: steps.saved.outputs.id == '' && env.PROFILE != 'checks' && env.PROFILE != 'sources'
@@ -175,10 +182,11 @@ jobs:
       upstream_run: ${{ needs.host.outputs.run }}
   cec_arm:
     needs: [prepare, sdk]
-    if: inputs.profile == 'cec'
+    if: contains(fromJSON('["cec","kodi","vsdb","t5","both"]'), inputs.profile)
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: cec
+      kit_key: ${{ fromJSON(needs.prepare.outputs.keys).kit }}
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).cec }}
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}
@@ -191,6 +199,7 @@ jobs:
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: platform
+      exact: ${{ fromJSON(needs.prepare.outputs.keys).platform_exact }}
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).platform }}
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}
@@ -213,11 +222,14 @@ jobs:
       payload: ${{ needs.llvm.outputs.id }}
       payload_run: ${{ needs.llvm.outputs.run }}
   kodi:
-    needs: [prepare, platform, runtime]
+    needs: [prepare, platform, runtime, cec_arm]
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: kodi
-      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).kodi }}
+      cec_id: ${{ needs.cec_arm.outputs.id }}
+      cec_run: ${{ needs.cec_arm.outputs.run }}
+      fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).kodi }}-${{ needs.cec_arm.outputs.abi }}
+      exact: ${{ fromJSON(needs.prepare.outputs.keys).kodi_exact }}
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
@@ -234,16 +246,19 @@ jobs:
       stage: drivers
       variant: t5
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}-t5
+      exact: ${{ fromJSON(needs.prepare.outputs.keys).firmware_exact }}-t5
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.platform.outputs.id }}
       upstream_run: ${{ needs.platform.outputs.run }}
   firmware_t5:
-    needs: [prepare, drivers_t5, kodi]
+    needs: [prepare, drivers_t5, kodi, cec_arm]
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: firmware
+      cec_id: ${{ needs.cec_arm.outputs.id }}
+      cec_run: ${{ needs.cec_arm.outputs.run }}
       variant: t5
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}
       sources: ${{ needs.prepare.outputs.sources }}
@@ -261,16 +276,19 @@ jobs:
       stage: drivers
       variant: vsdb
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}-vsdb
+      exact: ${{ fromJSON(needs.prepare.outputs.keys).firmware_exact }}-vsdb
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}
       cold: ${{ inputs.cold }}
       upstream: ${{ needs.platform.outputs.id }}
       upstream_run: ${{ needs.platform.outputs.run }}
   firmware_vsdb:
-    needs: [prepare, drivers_vsdb, kodi]
+    needs: [prepare, drivers_vsdb, kodi, cec_arm]
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: firmware
+      cec_id: ${{ needs.cec_arm.outputs.id }}
+      cec_run: ${{ needs.cec_arm.outputs.run }}
       variant: vsdb
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).firmware }}
       sources: ${{ needs.prepare.outputs.sources }}

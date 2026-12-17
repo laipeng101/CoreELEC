@@ -14,9 +14,9 @@ source is now marked active and announced once the address is valid.
  src/libcec/CECClient.cpp                         | 7 ++++---
  src/libcec/CECProcessor.cpp                      | 5 +++++
  src/libcec/CECProcessor.h                        | 1 +
- src/libcec/implementations/CECCommandHandler.cpp | 9 +++++++++
+ src/libcec/implementations/CECCommandHandler.cpp | 4 ++++
  src/libcec/implementations/SLCommandHandler.cpp  | 9 +++++++++
- 5 files changed, 28 insertions(+), 3 deletions(-)
+ 5 files changed, 23 insertions(+), 3 deletions(-)
 
 diff --git a/src/libcec/CECClient.cpp b/src/libcec/CECClient.cpp
 index 989528d9..01c602b0 100644
@@ -72,25 +72,19 @@ index cb3d8e9c..08bd8f9d 100644
        cec_logical_address   GetActiveSource(bool bRequestActiveSource = true);
        bool                  IsActiveSource(cec_logical_address iAddress);
 diff --git a/src/libcec/implementations/CECCommandHandler.cpp b/src/libcec/implementations/CECCommandHandler.cpp
-index f7ce92c6..16661878 100644
 --- a/src/libcec/implementations/CECCommandHandler.cpp
 +++ b/src/libcec/implementations/CECCommandHandler.cpp
-@@ -1387,6 +1387,15 @@ bool CCECCommandHandler::ActivateSource(bool bTransmitDelayedCommandsOnly /* = f
-     // retry later
-     if (bActiveSourceFailed || !bSourceSwitchAllowed)
-     {
-+      // without a valid physical address the source is activated when the address changes
-+      if (!m_busDevice->HasValidPhysicalAddress())
-+      {
-+        LIB_CEC->AddLog(CEC_LOG_DEBUG, "'%s' has no valid physical address, activating it when it has one", m_busDevice->GetLogicalAddressName());
-+        CLockObject lock(m_mutex);
-+        m_iActiveSourcePending = 0;
-+        return false;
-+      }
-+
-       LIB_CEC->AddLog(CEC_LOG_DEBUG, "failed to make '%s' the active source. will retry later", m_busDevice->GetLogicalAddressName());
-       int64_t now(GetTimeMs());
-       CLockObject lock(m_mutex);
+@@ -1401,6 +1401,10 @@ bool CCECCommandHandler::ActivateSource(bool bTransmitDelayedCommandsOnly /* = f
+       }
+     }
+ 
++    // The timer was consumed before the send. Wait for hotplug to supply
++    // the address. Never clear a newer request scheduled during I/O.
++    if ((bActiveSourceFailed || !bSourceSwitchAllowed) && !m_busDevice->HasValidPhysicalAddress())
++      return false;
+     CLockObject lock(m_mutex);
+     if (generation != m_sourceGeneration)
+       return false;
 diff --git a/src/libcec/implementations/SLCommandHandler.cpp b/src/libcec/implementations/SLCommandHandler.cpp
 index 9cd57abc..7efbdbe5 100644
 --- a/src/libcec/implementations/SLCommandHandler.cpp

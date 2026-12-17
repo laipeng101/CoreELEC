@@ -110,7 +110,7 @@ struct CCECBusDevice : Endpoint {
   void MarkAsActiveSource() { m_bActiveSource = true; }
   void ActivateSource() { MarkAsActiveSource(); m_handler->ActivateSource(); }
   CECClientPtr GetClient() { return nullptr; }
-  bool HasValidPhysicalAddress() { return true; }
+  bool HasValidPhysicalAddress() { return m_iPhysicalAddress != CEC_INVALID_PHYSICAL_ADDRESS; }
   void SetActiveSourceSent(bool) {}
   void MarkBusy() {}
   void MarkReady() {}
@@ -187,6 +187,13 @@ int main() {
   now += 250;
   h.ack = true;
   assert(h.ActivateSource(true) && !h.ActiveSourcePending());
+
+  source.m_iPhysicalAddress = CEC_INVALID_PHYSICAL_ADDRESS;
+  assert(!h.ActivateSource() && !h.m_iActiveSourcePending);
+  now += 60000;
+  assert(!h.ActivateSource(true) && h.ActiveSourcePending());
+  source.m_iPhysicalAddress = 0x2000;
+  assert(h.ActivateSource() && !h.ActiveSourcePending());
 
   // Vendor-specific handlers keep their wake and settling behavior.
   tv.vendor = CEC_VENDOR_PHILIPS;

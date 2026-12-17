@@ -20,7 +20,8 @@ def between(source, start, end):
 
 # Exercise actual production predicates (including identical-format reopen)
 # and the ALSA hw_params sequence using libasound's in-process null device.
-predicate = between(ae, "bool CActiveAE::UseGuiSink(", "\n}") + "\n}"
+predicate = between(ae, "bool CActiveAE::GuiLatencyEnabled()", "bool CActiveAE::InitSink(")
+recovery = between(ae, "        m_guiUnavailable = true;", "        continue;")
 notify = between(ae, "        case CActiveAEControlProtocol::GUI_LATENCY:", "          [[fallthrough]];")
 notify = notify[notify.index("          if ("):].replace("return;", "return false;")
 configure = between(ae, "  const bool guiOnly = UseGuiSink(", "    FlushEngine();")
@@ -30,6 +31,7 @@ cpp = r"""
 #include <alsa/asoundlib.h>
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <string>
 #include <vector>
 using namespace std;
@@ -38,11 +40,29 @@ struct CLog { template<class... T> static void Log(T...) {} };
 namespace AE { struct AESinkDevice { string name,driver; }; }
 struct Layout { unsigned n=2; unsigned Count() const {return n;} };
 struct AEAudioFormat { int m_dataFormat=AE_FMT_FLOAT; Layout m_channelLayout; unsigned m_sampleRate=44100; };
+struct CSettings { enum { SETTING_AUDIOOUTPUT_LOWLATENCY }; };
+struct CServiceBroker {
+  static inline bool live=true;
+  static CServiceBroker* GetSettingsComponent() {static CServiceBroker broker; return &broker;}
+  CServiceBroker* GetSettings() {return this;}
+  bool GetBool(int id){ assert(id==CSettings::SETTING_AUDIOOUTPUT_LOWLATENCY); return live; }
+};
+using namespace std::chrono_literals;
+enum {AE_TOP_CONFIGURED_PLAY, AE_TOP_CONFIGURED_IDLE, AE_TOP_RECONFIGURING,
+      AE_TOP_CONFIGURED_SUSPEND, AE_TOP_ERROR};
 struct CActiveAE {
   bool m_guiUnavailable=false, m_guiSink=false;
   vector<int> m_streams;
   struct { bool lowLatencyMode=true; int guisoundmode=1; string driver="ALSA", device="surround71:CARD=AMLAUGESOUND,DEV=0"; } m_settings;
-  bool GuiLatencyEnabled() const {return m_settings.lowLatencyMode;}
+  bool GuiLatencyEnabled() const;
+  bool m_extDeferData=false,m_extError=false;
+  int m_state=AE_TOP_CONFIGURED_PLAY,configures=0;
+  vector<int> m_sounds_playing{1};
+  chrono::milliseconds m_extTimeout{};
+  void Configure(){assert(m_guiUnavailable && m_streams.empty());++configures;}
+  void fallback(){
+""" + recovery + r"""
+  }
   bool UseGuiSink(const AEAudioFormat&,const AE::AESinkDevice&) const;
   bool CompareFormat(AEAudioFormat,AEAudioFormat){return true;}
   bool refresh(AEAudioFormat m_sinkRequestFormat, bool m_extDrain=false, bool m_extDeferData=false) {
@@ -88,15 +108,15 @@ int main() {
     assert(!e.refresh(f,true) && !e.refresh(f,false,true));
     e.m_guiSink=true;
     assert(!e.refresh(f));
-    e.m_settings.lowLatencyMode=false;
+    CServiceBroker::live=false;
     assert(e.refresh(f));
-    e.m_settings.lowLatencyMode=true;
+    CServiceBroker::live=true;
     assert(!e.needsOpen(f,d));
     e.m_streams={1};
     assert(!e.refresh(f));
-    e.m_settings.lowLatencyMode=false;
+    CServiceBroker::live=false;
     assert(!e.refresh(f));
-    e.m_settings.lowLatencyMode=true;
+    CServiceBroker::live=true;
     assert(e.needsOpen(f,d));
     e.m_guiSink=false;
     assert(!e.needsOpen(f,d)); // paused stream still exists
@@ -104,6 +124,15 @@ int main() {
     assert(!e.needsOpen(f,d));
     e.m_streams.clear();
     assert(e.needsOpen(f,d));
+    // The media policy stays cached during playback, the menu reads the live setting.
+    for(bool enable:{false,true}){
+      e.m_streams={1};
+      e.m_settings.lowLatencyMode=!enable;
+      CServiceBroker::live=enable;
+      assert(!e.refresh(f) && !e.needsOpen(f,d));
+      e.m_streams.clear();
+      assert(e.needsOpen(f,d)==enable && e.refresh(f)==enable);
+    }
     e.m_guiUnavailable=true;
     assert(!e.needsOpen(f,d));
     e.m_guiUnavailable=false;
@@ -116,6 +145,27 @@ int main() {
     assert(negotiate(pcm,rate,false));
     snd_pcm_close(pcm);
   }
+  for(int state:{AE_TOP_CONFIGURED_PLAY,AE_TOP_CONFIGURED_IDLE,AE_TOP_RECONFIGURING,AE_TOP_CONFIGURED_SUSPEND}){
+    for(bool playing:{false,true}){
+      CActiveAE ae;
+      ae.m_guiSink=true;
+      ae.m_state=state;
+      if(playing) ae.m_streams={1};
+      ae.fallback();
+      const bool reopen=!playing && state!=AE_TOP_CONFIGURED_SUSPEND;
+      assert(ae.m_guiUnavailable && ae.configures==reopen && ae.m_sounds_playing.empty()==reopen);
+    }
+  }
+  CActiveAE stale;
+  stale.fallback();
+  assert(stale.configures==0 && !stale.m_sounds_playing.empty());
+  CActiveAE failed;
+  failed.m_guiSink=true;
+  failed.m_extError=true;
+  failed.m_extDeferData=true;
+  failed.m_state=AE_TOP_RECONFIGURING;
+  failed.fallback();
+  assert(!failed.m_extDeferData && failed.m_state==AE_TOP_ERROR && failed.m_extTimeout==500ms);
   assert(!e.UseGuiSink(f,{"hdmi:CARD=AMLAUGESOUND,DEV=0","ALSA"}));
   assert(!e.UseGuiSink(f,{d.name,"PULSE"}));
   f.m_dataFormat=AE_FMT_RAW; assert(!e.UseGuiSink(f,d));
@@ -124,8 +174,8 @@ int main() {
   f.m_channelLayout.n=2;
   f.m_sampleRate=192000; assert(!e.UseGuiSink(f,d));
   f.m_sampleRate=44100;
-  e.m_settings.lowLatencyMode=false; assert(!e.UseGuiSink(f,d));
-  e.m_settings.lowLatencyMode=true;
+  CServiceBroker::live=false; assert(!e.UseGuiSink(f,d));
+  CServiceBroker::live=true;
   e.m_settings.guisoundmode=0; assert(!e.UseGuiSink(f,d));
 }
 """

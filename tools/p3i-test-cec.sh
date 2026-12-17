@@ -31,6 +31,7 @@ case "$1" in
   lifetime)
     python3 packages/devel/libcec/tests/test-cec-lifetime.py --source "$tmp/src" --output "$tmp/lifetime" ;;
   power)
+    python3 packages/devel/libcec/tests/test-activation.py "$tmp/src" "$tmp"
     python3 packages/devel/libcec/tests/test-power-toggle.py --source "$tmp/src" --baseline "$tmp/base" \
       --upstream-press "$tmp/base/src/libcec/implementations/CECCommandHandler.cpp" --output "$tmp/power" ;;
   *) exit 2 ;;

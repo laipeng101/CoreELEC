@@ -1,0 +1,201 @@
+From: CoreELEC
+Subject: [PATCH] Bound generic active-source retries and avoid replaying TV wake
+
+Keep explicit PowerOn and vendor-specific activation policies. A delayed first
+activation is still a real request. A retry only needs to announce our source.
+Retire pending work on route changes and ignore stale I/O completions.
+
+--- a/src/libcec/implementations/CECCommandHandler.h
++++ b/src/libcec/implementations/CECCommandHandler.h
+@@ -110,7 +110,11 @@
+ 
+     virtual bool SupportsDeviceType(const cec_device_type UNUSED(type)) const { return true; };
+     virtual cec_device_type GetReplacementDeviceType(const cec_device_type type) const { return type; }
+-    virtual bool ActiveSourcePending(void) const { return m_iActiveSourcePending != 0; }
++    virtual bool ActiveSourcePending(void) const
++    {
++      CLockObject lock(m_mutex);
++      return m_iActiveSourcePending != 0 || m_sourceUnconfirmed;
++    }
+ 
+   protected:
+     virtual int HandleActiveSource(const cec_command &command);
+@@ -174,7 +178,19 @@
+     bool               m_bHandlerInited;
+     cec_vendor_id      m_vendorId;
+     int64_t            m_iActiveSourcePending;
+-    CMutex             m_mutex;
++    // Keep the activation lock out of transport calls. A route change, a new
++    // request or a successful reply can supersede an in-flight transmission.
++    uint64_t           m_sourceGeneration = 0;
++    unsigned           m_sourceRetries = 0;
++    bool               m_sourceUnconfirmed = false;
++    mutable CMutex     m_mutex;
++    void CancelActivationLocked(void)
++    {
++      ++m_sourceGeneration;
++      m_iActiveSourcePending = 0;
++      m_sourceRetries = 0;
++      m_sourceUnconfirmed = false;
++    }
+     int64_t            m_iPowerStatusRequested;
+     std::map<cec_opcode, std::vector<cec_command> > m_logsRequested;
+   };
+--- a/src/libcec/implementations/CECCommandHandler.cpp
++++ b/src/libcec/implementations/CECCommandHandler.cpp
+@@ -661,6 +661,10 @@
+     {
+       if (device->IsHandledByLibCEC())
+       {
++        // An awake TV selected this input. Match HandleRoutingChange even
++        // when our last power report was still "transitioning to on".
++        if (command.initiator == CECDEVICE_TV && !HasSpecificHandler(m_vendorId))
++          m_processor->GetTV()->SetPowerStatus(CEC_POWER_STATUS_ON);
+         if (!device->IsActiveSource())
+           device->ActivateSource();
+         else
+@@ -1310,6 +1314,8 @@
+   if (m_busDevice->IsActiveSource() &&
+       m_busDevice->IsHandledByLibCEC())
+   {
++    uint64_t generation;
++    unsigned retries;
+     {
+       CLockObject lock(m_mutex);
+       // check if we need to send a delayed source switch
+@@ -1322,6 +1328,12 @@
+         LIB_CEC->AddLog(CEC_LOG_DEBUG, "transmitting delayed activate source command");
+ #endif
+       }
++      else
++        m_sourceRetries = 0;
++      retries = m_sourceRetries;
++      generation = ++m_sourceGeneration;
++      m_iActiveSourcePending = 0;
++      m_sourceUnconfirmed = !HasSpecificHandler(m_vendorId);
+     }
+ 
+     // update the power state and menu state
+@@ -1338,10 +1350,12 @@
+     CCECBusDevice* tv = m_processor->GetDevice(CECDEVICE_TV);
+     bool bTvPresent = (tv && tv->GetStatus() == CEC_DEVICE_STATUS_PRESENT);
+     bool bActiveSourceFailed(false);
+-    if (bTvPresent)
++    const bool generic = !HasSpecificHandler(m_vendorId) &&
++        (!tv || !HasSpecificHandler(tv->GetCurrentVendorId()));
++    // MarkAsActiveSource may set the cached TV state to transitioning
++    // before the first wake. Do not treat that state as proof of power.
++    if (bTvPresent && (!generic || (retries == 0 && tv->GetCurrentPowerStatus() != CEC_POWER_STATUS_ON)))
+       tv->PowerOn(m_busDevice->GetLogicalAddress());
+-    else
+-      LIB_CEC->AddLog(CEC_LOG_DEBUG, "TV not present, not sending 'image view on'");
+ 
+     // check if we're allowed to switch sources
+     bool bSourceSwitchAllowed = SourceSwitchAllowed();
+@@ -1364,25 +1378,28 @@
+       }
+     }
+ 
+-    // retry later
++    CLockObject lock(m_mutex);
++    if (generation != m_sourceGeneration)
++      return false;
++
+     if (bActiveSourceFailed || !bSourceSwitchAllowed)
+     {
+-      LIB_CEC->AddLog(CEC_LOG_DEBUG, "failed to make '%s' the active source. will retry later", m_busDevice->GetLogicalAddressName());
+-      int64_t now(GetTimeMs());
+-      CLockObject lock(m_mutex);
+-      if (m_iActiveSourcePending == 0 || m_iActiveSourcePending < now)
+-        m_iActiveSourcePending = now + (int64_t)CEC_ACTIVE_SOURCE_SWITCH_RETRY_TIME_MS;
++      int64_t delay = CEC_ACTIVE_SOURCE_SWITCH_RETRY_TIME_MS;
++      if (generic && bActiveSourceFailed)
++      {
++        constexpr unsigned maxRetries = 3;
++        // Exhaustion is not confirmation. Leave no timer running, but allow
++        // a new request or a reply to the TV to re-establish this source.
++        if (m_sourceRetries >= maxRetries)
++          return false;
++        delay <<= m_sourceRetries++;
++      }
++      m_iActiveSourcePending = GetTimeMs() + delay;
+       return false;
+     }
+-    else
+-    {
+-      CLockObject lock(m_mutex);
+-      // clear previous pending active source command
+-      m_iActiveSourcePending = 0;
+-    }
+-
+-    // mark the handler as initialised
+-    CLockObject lock(m_mutex);
++    m_iActiveSourcePending = 0;
++    m_sourceUnconfirmed = false;
++    m_sourceRetries = 0;
+     m_bHandlerInited = true;
+   }
+   return true;
+@@ -1391,6 +1408,9 @@
+ void CCECCommandHandler::ScheduleActivateSource(uint64_t iDelay)
+ {
+   CLockObject lock(m_mutex);
++  ++m_sourceGeneration;
++  m_sourceRetries = 0;
++  m_sourceUnconfirmed = false;
+   m_iActiveSourcePending = GetTimeMs() + iDelay;
+ }
+ 
+--- a/src/libcec/devices/CECBusDevice.cpp
++++ b/src/libcec/devices/CECBusDevice.cpp
+@@ -1153,6 +1153,11 @@
+       bWasDeactivated = true;
+     }
+     m_bActiveSource = false;
++    if (bWasDeactivated && !CCECCommandHandler::HasSpecificHandler(m_handler->GetVendorId()))
++    {
++      CLockObject activationLock(m_handler->m_mutex);
++      m_handler->CancelActivationLocked();
++    }
+   }
+ 
+   if (bWasDeactivated)
+@@ -1195,8 +1200,22 @@
+   if (bSendActiveSource)
+   {
+     MarkBusy();
++    // A successful direct reply can confirm a previously failed announcement.
++    const bool trackReply = bIsReply && !CCECCommandHandler::HasSpecificHandler(m_handler->GetVendorId());
++    uint64_t generation = 0;
++    if (trackReply)
++    {
++      CLockObject lock(m_handler->m_mutex);
++      generation = m_handler->m_sourceGeneration;
++    }
+     SetActiveSourceSent(true);
+     bActiveSourceSent = m_handler->TransmitActiveSource(m_iLogicalAddress, iPhysicalAddress, bIsReply);
++    if (trackReply && bActiveSourceSent)
++    {
++      CLockObject lock(m_handler->m_mutex);
++      if (generation == m_handler->m_sourceGeneration && m_handler->m_sourceUnconfirmed)
++        m_handler->CancelActivationLocked();
++    }
+     MarkReady();
+   }
+ 
+--- a/src/libcec/CECClient.cpp
++++ b/src/libcec/CECClient.cpp
+@@ -1746,8 +1746,11 @@
+   {
+     cec_logical_address activeSource = m_processor->GetActiveSource();
+     CCECBusDevice *device = m_processor->GetDevice(activeSource);
+-    if (device)
+-      bReturn = device->IsHandledByLibCEC() && !device->GetHandler()->ActiveSourcePending();
++    if (device && device->IsHandledByLibCEC())
++    {
++      bReturn = !device->GetHandler()->ActiveSourcePending();
++      device->MarkHandlerReady();
++    }
+   }
+   return bReturn;
+ }

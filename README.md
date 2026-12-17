@@ -26,6 +26,18 @@ The package and AOCEC physical address fixes come from
 Kodi keeps the existing held-key delay setting. The library is now linked
 directly via `libcec.so.8`. Do not mix Kodi and libCEC from different builds.
 
+The generic CEC handler backs off failed source announcements by 1, 2 and
+4 seconds. It avoids repeated TV wake commands during these retries. A fresh
+request or successful reply can recover. Vendor-specific handlers and
+explicit wake commands retain their own policies.
+
+If a TV stays in standby-to-on (0x02) for 15 seconds during startup, Kodi
+accepts local input and configuration changes and defers TV discovery until
+a power-on report or TV key arrives. This does not change the TV's report.
+The Simplified Chinese CEC catalogue ships with Kodi. It keeps the original
+device name for saved settings and uses the installed language pack for
+shared system actions. Deploy the matching Kodi data files with the binary.
+
 [Run the workflow](https://github.com/laipeng101/CoreELEC/actions/workflows/p3i-cec.yml)
 on `p3i-t5-libcec8`. Pushes use `checks` and skip Markdown-only changes.
 

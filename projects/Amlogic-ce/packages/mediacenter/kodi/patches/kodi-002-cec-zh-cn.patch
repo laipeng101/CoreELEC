@@ -1,0 +1,251 @@
+Subject: [PATCH] Kodi: localise P3i CEC settings without renaming the device
+
+Keep the peripheral name used for saved settings. Load only the zh_CN CEC
+catalogue before generic translations so English msgid validation still runs.
+
+--- a/xbmc/guilib/LocalizeStrings.cpp
++++ b/xbmc/guilib/LocalizeStrings.cpp
+@@ -158,6 +158,13 @@
+ bool CLocalizeStrings::Load(const std::string& strPathName, const std::string& strLanguage)
+ {
+   std::map<uint32_t, LocStr> strings;
++  // P3i adds CEC options and changes some Omega msgids. Keep the normal
++  // English fallback check and leave skin and add-on catalogues untouched.
++  if (StringUtils::EqualsNoCase(strLanguage, "resource.language.zh_cn"))
++  {
++    std::string encoding;
++    LoadPO("special://xbmc/system/settings/cec-zh-cn.po", strings, encoding);
++  }
+   if (!LoadWithFallback(strPathName, strLanguage, strings))
+     return false;
+ 
+--- a/xbmc/peripherals/bus/PeripheralBus.cpp
++++ b/xbmc/peripherals/bus/PeripheralBus.cpp
+@@ -304,6 +304,8 @@
+       continue;
+ 
+     CFileItemPtr peripheralFile(new CFileItem(peripheral->DeviceName()));
++    if (peripheral->GetBusType() == PERIPHERAL_BUS_CEC && peripheral->DeviceName() == "CEC Adapter")
++      peripheralFile->SetLabel(g_localizeStrings.Get(36064));
+     peripheralFile->SetPath(peripheral->FileLocation());
+     peripheralFile->SetProperty("vendor", peripheral->VendorIdAsString());
+     peripheralFile->SetProperty("product", peripheral->ProductIdAsString());
+--- a/addons/resource.language.en_gb/resources/strings.po
++++ b/addons/resource.language.en_gb/resources/strings.po
+@@ -19428,7 +19428,12 @@
+ msgid "Wake-Up by active route"
+ msgstr ""
+ 
+-#empty strings from id 36064 to 36095
++#: xbmc/peripherals/bus/PeripheralBus.cpp
++msgctxt "#36064"
++msgid "CEC Adapter"
++msgstr ""
++
++#empty strings from id 36065 to 36095
+ 
+ #. Label of setting "System / Display / Use system HDR/SDR brightness balance"
+ #: system/settings/settings.xml
+--- /dev/null
++++ b/system/settings/cec-zh-cn.po
+@@ -0,0 +1,200 @@
++msgid ""
++msgstr ""
++"Language: zh_CN\n"
++"Content-Type: text/plain; charset=UTF-8\n"
++
++msgctxt "#36006"
++msgid "Couldn't open the adapter"
++msgstr "无法打开 CEC 适配器"
++
++msgctxt "#36007"
++msgid "Devices to power on during startup"
++msgstr "启动时唤醒的设备"
++
++msgctxt "#36008"
++msgid "Devices to power off during shutdown"
++msgstr "本机关机或待机时让所选设备待机"
++
++msgctxt "#36009"
++msgid "Put devices in standby mode when activating the screensaver"
++msgstr "屏保启动后让所选设备待机"
++
++msgctxt "#36010"
++msgid "Wake devices when deactivating the screensaver"
++msgstr "退出屏保时唤醒设备"
++
++msgctxt "#36011"
++msgid "Couldn't detect the CEC com port. Please configure it manually."
++msgstr "未检测到 CEC 端口，请手动设置。"
++
++msgctxt "#36012"
++msgid "Couldn't initialise the CEC adapter. Please check your settings."
++msgstr "无法初始化 CEC 适配器，请检查设置。"
++
++msgctxt "#36013"
++msgid "CEC client device mode"
++msgstr "本机的 CEC 设备类型"
++
++msgctxt "#36015"
++msgid "HDMI port number"
++msgstr "HDMI 端口号"
++
++msgctxt "#36016"
++msgid "Connected"
++msgstr "已连接"
++
++msgctxt "#36017"
++msgid "Couldn't initialise the CEC adapter: libCEC was not found on your system."
++msgstr "未找到 libCEC，无法初始化 CEC 适配器。"
++
++msgctxt "#36018"
++msgid "Use the TV's language setting"
++msgstr "跟随电视的菜单语言"
++
++msgctxt "#36019"
++msgid "Connected to HDMI device"
++msgstr "已连接到 HDMI 设备"
++
++msgctxt "#36020"
++msgid "Switch source to this device on startup"
++msgstr "启动时将信号源切到本机"
++
++msgctxt "#36021"
++msgid "Physical address"
++msgstr "HDMI 物理地址（0 为自动）"
++
++msgctxt "#36023"
++msgid "Configuration updated"
++msgstr "配置已更新"
++
++msgctxt "#36024"
++msgid "Failed to set the new configuration. Please check your settings."
++msgstr "无法应用新配置，请检查设置。"
++
++msgctxt "#36025"
++msgid "Send \"Inactive source\" command on shutdown"
++msgstr "关机时通知其他设备本机不再是活动源"
++
++msgctxt "#36026"
++msgid "Devices to also put in standby mode"
++msgstr "联动待机的设备"
++
++msgctxt "#36028"
++msgid "Ignore"
++msgstr "不执行操作"
++
++msgctxt "#36029"
++msgid "When the TV is switched off"
++msgstr "电视关机时本机的操作"
++
++msgctxt "#36030"
++msgid "Connection lost"
++msgstr "连接已断开"
++
++msgctxt "#36031"
++msgid "This user does not have permissions to open the CEC adapter"
++msgstr "当前用户无权打开 CEC 适配器"
++
++msgctxt "#36032"
++msgid "The port is busy. Only one program can access the CEC adapter"
++msgstr "CEC 端口已占用，同一时间只能由一个程序使用"
++
++msgctxt "#36033"
++msgid "Action when switching to another source"
++msgstr "切换到其他信号源时的播放操作"
++
++msgctxt "#36037"
++msgid "TV"
++msgstr "电视"
++
++msgctxt "#36038"
++msgid "Amplifier / AVR device"
++msgstr "功放（AVR）"
++
++msgctxt "#36039"
++msgid "TV and AVR device (explicit)"
++msgstr "电视和功放（分别指定）"
++
++msgctxt "#36040"
++msgid "Detected version of libCEC interface ({0:x}) is lower than the supported version {1:x}."
++msgstr "检测到的 libCEC 接口版本（{0:x}）低于所需版本 {1:x}。"
++
++msgctxt "#36044"
++msgid "Stop Playback"
++msgstr "停止播放"
++
++msgctxt "#36045"
++msgid "Pause Playback"
++msgstr "暂停播放"
++
++msgctxt "#36046"
++msgid "Force AVR to wake up when Kodi is activated"
++msgstr "激活 Kodi 时强制唤醒功放"
++
++msgctxt "#36047"
++msgid "Remote button press delay before repeating (ms)"
++msgstr "长按开始连发前的延迟（毫秒）"
++
++msgctxt "#36048"
++msgid "Remote button press repeat rate (ms)"
++msgstr "长按连发间隔（毫秒）"
++
++msgctxt "#36049"
++msgid "Remote button press release time (ms)"
++msgstr "按键释放延迟（毫秒）"
++
++msgctxt "#36051"
++msgid "Recording Device"
++msgstr "录像设备"
++
++msgctxt "#36052"
++msgid "Playback Device"
++msgstr "播放设备"
++
++msgctxt "#36053"
++msgid "Tuner Device"
++msgstr "调谐器"
++
++msgctxt "#36054"
++msgid "Minutes standby is delayed after Screensaver is activated"
++msgstr "屏保启动后延迟待机的时间（分钟）"
++
++msgctxt "#36055"
++msgid "Put devices in standby by Screensaver on paused video"
++msgstr "暂停视频时也允许屏保触发待机"
++
++msgctxt "#36056"
++msgid "OSD name"
++msgstr "电视上显示的设备名称"
++
++msgctxt "#36057"
++msgid "Wake-Up by auto power on"
++msgstr "允许 CEC 自动开机唤醒本机"
++
++msgctxt "#36058"
++msgid "Wake-Up by streaming path/routing change"
++msgstr "信号路径或路由变化时唤醒本机"
++
++msgctxt "#36059"
++msgid "Wake-Up by active route"
++msgstr "本机所在路由激活时唤醒本机"
++
++msgctxt "#36060"
++msgid "Switch source to this device on activity"
++msgstr "操作本机时自动切到本机信号源"
++
++msgctxt "#36061"
++msgid "When CEC standby is triggered from Kodi"
++msgstr "从 Kodi 发出 CEC 待机指令时本机的操作"
++
++msgctxt "#36062"
++msgid "Control TV speaker volume over CEC"
++msgstr "通过 CEC 控制电视扬声器音量"
++
++msgctxt "#36063"
++msgid "Send volume and mute keys to the TV over HDMI-CEC. Leave off for an AVR or soundbar. Kodi unmutes and sets its volume to maximum when CEC control starts. If CEC fails, the keys control Kodi."
++msgstr "通过 HDMI-CEC 将音量和静音按键发送给电视。使用功放或回音壁时请关闭此项。开始使用 CEC 控制时，Kodi 会取消静音并将自身音量调至最大。若 CEC 控制失败，按键将改为控制 Kodi 的音量。"
++
++msgctxt "#36064"
++msgid "CEC Adapter"
++msgstr "CEC 适配器"

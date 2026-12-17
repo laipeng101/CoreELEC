@@ -84,6 +84,8 @@ jobs:
           if [[ $PROFILE == cec ]]; then exit 0; fi
           bash tools/p3i-sources.sh
           ./scripts/unpack kodi
+          python3 tools/p3i-check-cec-menu.py build.*/build/kodi-aml-*
+          python3 tools/p3i-test-cec-ready.py build.*/build/kodi-aml-*
           ./scripts/unpack linux
           grep -F iButtonRepeatDelayMs build.*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
       - name: Skip the SDK bootstrap when the standalone kit exists

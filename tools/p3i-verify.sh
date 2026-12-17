@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+verify_dir=$(cd "$(dirname "$0")" && pwd)
 check_lib() {
   local lib=$1/usr/lib/libcec.so.8
   test "$(readlink "$lib")" = libcec.so.8.1.7
@@ -11,6 +12,8 @@ check_lib() {
 
 check_kodi() {
   local bin=$1/usr/lib/kodi/kodi.bin
+  python3 "$verify_dir/p3i-check-cec-menu.py" "$1/usr/share/kodi"
+  strings "$bin" | grep -Fx 'special://xbmc/system/settings/cec-zh-cn.po' > /dev/null
   readelf -h "$bin" | grep 'Machine:.* ARM$'
   readelf -A "$bin" | grep 'Tag_ABI_VFP_args: VFP registers'
   local libraries
@@ -70,7 +73,8 @@ case "$1" in
     [[ $1 == kodi-input ]] && exit 0
     mkdir -p target
     tar -cf target/T5-ARM-components.tar -C "$(echo build.CoreELEC-*/install_pkg)" \
-      libcec-8.1.7/usr/lib libcec-8.1.7/usr/bin kodi-aml-4.9-21.3/usr/lib/kodi/kodi.bin
+      libcec-8.1.7/usr/lib libcec-8.1.7/usr/bin kodi-aml-4.9-21.3/usr/lib/kodi/kodi.bin \
+      kodi-aml-4.9-21.3/usr/share/kodi/{system/settings/cec-zh-cn.po,addons/resource.language.en_gb/resources/strings.po,system/peripherals.xml}
     ( cd target && sha256sum T5-ARM-components.tar > T5-ARM-components.tar.sha256 ) ;;
   kernel|image)
     . tools/p3i-sources.sh
@@ -95,6 +99,7 @@ case "$1" in
     cmp target/KERNEL "$installed"/linux-amlogic-*/.image/Image.lzo
     addons=(repository.dontpanic repository.p3i service.p3i.sb)
     unsquashfs -no-progress -d root target/SYSTEM opt etc/os-release usr/lib/kodi \
+      usr/share/kodi/{system/settings/cec-zh-cn.po,addons/resource.language.en_gb/resources/strings.po,system/peripherals.xml} \
       usr/lib/libcec.so\* usr/bin/cec-client\* "${addons[@]/#/usr/share/kodi/addons/}"
     test "$(readlink root/opt)" = /storage/.opt
     cmp "$kodi" root/usr/lib/kodi/kodi.bin

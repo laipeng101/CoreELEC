@@ -85,6 +85,8 @@ jobs:
           bash tools/p3i-sources.sh
           ./scripts/unpack kodi
           python3 tools/p3i-check-cec-menu.py build.*/build/kodi-aml-*
+          sudo apt-get -o Acquire::Retries=3 install --no-upgrade -y --no-install-recommends libasound2-dev
+          python3 tools/p3i-test-gui-audio.py build.*/build/kodi-aml-*
           python3 tools/p3i-test-cec-ready.py build.*/build/kodi-aml-*
           ./scripts/unpack linux
           grep -F iButtonRepeatDelayMs build.*/build/kodi-aml-*/xbmc/peripherals/devices/PeripheralCecAdapter.cpp

@@ -14,6 +14,7 @@ check_kodi() {
   local bin=$1/usr/lib/kodi/kodi.bin
   python3 "$verify_dir/p3i-check-cec-menu.py" "$1/usr/share/kodi"
   strings "$bin" | grep -Fx 'special://xbmc/system/settings/cec-zh-cn.po' > /dev/null
+  strings "$bin" | grep -F 'GUI PCM negotiated' > /dev/null
   readelf -h "$bin" | grep 'Machine:.* ARM$'
   readelf -A "$bin" | grep 'Tag_ABI_VFP_args: VFP registers'
   local libraries

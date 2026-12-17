@@ -39,6 +39,32 @@ The Simplified Chinese CEC catalogue ships with Kodi. It keeps the original
 device name for saved settings and uses the installed language pack for
 shared system actions. Deploy the matching Kodi data files with the binary.
 
+#### Menu audio on T5
+
+The Kodi patch targets the ALSA `surround71:CARD=AMLAUGESOUND,DEV=0` output
+when no media streams exist, UI sounds and low latency are enabled, and the
+requested audio is stereo PCM at 44.1 or 48 kHz. It requests four 10 ms
+periods and bounds the engine's additional queue to two periods. Check the
+negotiated values in the Kodi log (`GUI PCM negotiated`). Failed negotiation
+or three write underruns during one open revert to the standard policy for the session.
+Media streams, including paused streams, use normal buffering. A change
+of policy requires reopening even when the PCM format matches.
+
+For a private, optional companion sound pack, copy the installed
+`resource.uisounds.apptv` 1.0.4 directory by Wyrm to a trusted machine and run
+`python3 tools/p3i-apptv.py /path/to/resource.uisounds.apptv /existing/output/directory`.
+Use a fresh destination. The script checks the input hashes and creates
+a separate add-on with a short fade and 4 ms lead to 10% of peak. It leaves
+the original pack and screenshot sound intact. No sound files are shipped in
+this repository. Select the original sound pack to undo the change.
+
+Use the `kodi` workflow profile for ARM components. The host tests use ALSA
+null PCM and synthetic audio. Before deploying, check the first sound after
+idle, sustained navigation, 44.1/48 kHz stereo transitions, multichannel PCM,
+pause/resume and seek, HDMI reconnect, and supported AC-3, DTS and HD bitstreams
+on a compatible receiver. Verify the stream format, unchanged receiver lock,
+A/V sync and absence of underruns. Measure audible latency with a recording.
+
 [Run the workflow](https://github.com/laipeng101/CoreELEC/actions/workflows/p3i-cec.yml)
 on `p3i-t5-libcec8`. Pushes use `checks` and skip Markdown-only changes.
 

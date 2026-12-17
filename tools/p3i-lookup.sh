@@ -2,7 +2,7 @@
 # Reuse only a verified checkpoint from this repository's own workflow.
 set -euo pipefail
 [[ $GITHUB_REF == refs/heads/p3i-t5-libcec8 && $COLD != true ]] || exit 0
-case "$STAGE" in inputs|host|sdk|llvm|runtime|platform|drivers|kodi) ;; *) exit 0 ;; esac
+case "$STAGE" in inputs|host|sdk|llvm|rust|runtime|platform|drivers|kodi) ;; *) exit 0 ;; esac
 url="repos/$GITHUB_REPOSITORY/actions"
 matches=$(gh api "$url/artifacts?name=$CHECKPOINT&per_page=10" --jq '
   .artifacts[] | select(.expired == false and
@@ -17,6 +17,9 @@ while read -r artifact run expires; do
   case "$origin" in
     'push .github/workflows/p3i-cec.yml'|'workflow_dispatch .github/workflows/p3i-cec.yml')
       echo "Reusing $CHECKPOINT (run $run, artifact $artifact)"
+      if (( $(date -d "$expires" +%s) < $(date +%s) + 7*86400 )); then
+        echo "renew=true" >> "$GITHUB_OUTPUT"
+      fi
       echo "id=$artifact" >> "$GITHUB_OUTPUT"
       echo "run=$run" >> "$GITHUB_OUTPUT"
       exit 0 ;;

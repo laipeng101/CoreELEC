@@ -38,6 +38,11 @@ plans = {k: plan(k, target) for k, target in {
     "host": "toolchain:host", "sdk": "toolchain", "llvm": "llvm:host",
     "runtime": "libdovi", "cec": "libcec", "kodi": "kodi", "firmware": "image",
 }.items()}
+plans["rust"] = {k: row for k, row in plans["runtime"].items() if k != "libdovi:target"}
+if plans["rust"].keys() - plans["sdk"].keys() - plans["llvm"].keys() != {
+    "rust:host", "cargo:host", "cargo-c:host"
+}:
+    raise SystemExit("Review incremental Rust toolchain contents")
 image = plans["firmware"]
 required = {"libcec:target", "libdovi:target", "kodi:target", "linux:target"}
 if not required <= image.keys():
@@ -87,8 +92,11 @@ common = {"tools/p3i-env.sh", "tools/p3i-runner.sh", "tools/p3i-sources.sh",
 inputs = [(name, owner(name)) for name in tracked
           if name.startswith(("config/", "distributions/", "packages/", "projects/", "scripts/"))
           or name in common or name == "Makefile"]
+# Freeze the v2 planner identity. Editing scheduling code alone must not
+# invalidate installed compilers. Bump the schema when tree semantics change.
+tracked["tools/p3i-plan.py"] = b"100644 blob c48ebc4b42f1f578064c129c3bc07440b65cef6f"
 hashes = {}
-for stage in ("host", "sdk", "llvm", "runtime", "cec", "platform", "kodi", "firmware"):
+for stage in ("host", "sdk", "llvm", "rust", "runtime", "cec", "platform", "kodi", "firmware"):
     packages = names[stage].copy()
     if stage in ("kodi", "firmware"):
         packages |= names["platform"]
@@ -100,7 +108,9 @@ for stage in ("host", "sdk", "llvm", "runtime", "cec", "platform", "kodi", "firm
             digest.update(name.encode() + b"\0" + tracked[name])
     if stage in ("platform", "kodi", "firmware"):
         digest.update(tracked["tools/p3i-extras.sh"])
-    if stage in ("llvm", "runtime", "kodi", "firmware"):
+    if stage == "rust":
+        digest.update(tracked["tools/p3i-rust.sh"])
+    if stage in ("llvm", "rust", "runtime", "kodi", "firmware"):
         digest.update(tracked["tools/p3i-payload.sh"])
     hashes[stage] = digest.hexdigest()[:32]
     print(stage, len(plans[stage]), hashes[stage])

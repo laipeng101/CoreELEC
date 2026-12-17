@@ -9,7 +9,7 @@ on:
       profile:
         type: choice
         description: Checks, source audit, ARM package, Kodi, or firmware
-        options: [checks, sources, cec, llvm, drivers, kodi, t5, vsdb, both]
+        options: [checks, sources, cec, llvm, rust, drivers, kodi, t5, vsdb, both]
         default: checks
       cold:
         type: boolean
@@ -117,7 +117,7 @@ jobs:
           name: ${{ steps.saved.outputs.name }}
           path: ${{ runner.temp }}/sources.tar.zst
           compression-level: 0
-          retention-days: 3
+          retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.plan.outcome == 'success'
@@ -187,7 +187,7 @@ jobs:
       upstream_run: ${{ needs.sdk.outputs.run }}
   platform:
     needs: [prepare, sdk]
-    if: inputs.profile != 'cec'
+    if: inputs.profile != 'cec' && inputs.profile != 'rust'
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: platform
@@ -202,6 +202,8 @@ jobs:
     uses: ./.github/workflows/p3i-stage.yml
     with:
       stage: runtime
+      rust_key: ${{ fromJSON(needs.prepare.outputs.keys).rust }}
+      components: ${{ inputs.profile == 'rust' }}
       fingerprint: ${{ fromJSON(needs.prepare.outputs.keys).runtime }}
       sources: ${{ needs.prepare.outputs.sources }}
       source_run: ${{ needs.prepare.outputs.source_run }}

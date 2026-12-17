@@ -35,6 +35,7 @@ on `p3i-t5-libcec8`. Pushes use `checks` and skip Markdown-only changes.
 | `sources` | Also fetch the image plan through T5's package downloader, verify the T5 add-ons and Kodi DVD archives |
 | `cec` | Cross-build the ARM libCEC library and client with the T5 toolchain |
 | `llvm` | Build the host tools and LLVM payload for the Rust compiler |
+| `rust` | Build or restore Rust and Cargo, compile an ARM probe and rebuild libdovi |
 | `drivers` | Prepare both kernel and driver trees, omitting the Rust and Kodi target builds |
 | `kodi` | Build the ARM Kodi executable with libCEC and publish the components for inspection |
 | `t5` | Build an update with the original T5 kernel |
@@ -83,9 +84,9 @@ The runtime job combines the SDK with only LLVM's extra files. Cargo exports
 libdovi's staged files to the regular package installer. The packaging jobs
 check kernel source, packaged binaries, add-on manifests and checksums.
 
-Source archives last three days. The `sources` profile always queries the servers.
+New source archives last 14 days. The `sources` profile always queries the servers.
 Jobs pass verified build trees or package files by artifact ID. Reuse requires the same branch, workflow and input fingerprint, with at
-least a day left on an artifact. Build checkpoints last five days. Compiler object caches are optional.
+least a day left on an artifact. Host, SDK, LLVM, Rust and libdovi checkpoints last 90 days. Platform, driver and Kodi checkpoints last 30 days. Reusing a checkpoint during its last week renews it when at least a day remains. A libdovi hit bypasses Rust entirely. Run `rust` to verify its separate cache. Compiler object caches are optional.
 Select `cold` for a clean rebuild without reading old checkpoints or compiler
 caches. Inspect the dependency plans and package logs on failure. Retry a
 transient error with **Re-run failed jobs** while upstream artifacts exist.

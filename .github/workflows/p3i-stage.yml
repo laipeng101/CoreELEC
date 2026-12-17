@@ -8,6 +8,9 @@ on:
       fingerprint:
         type: string
         required: true
+      rust_key:
+        type: string
+        default: ''
       payload:
         type: string
         default: ''
@@ -72,6 +75,16 @@ jobs:
       - name: Record checkpoint reuse
         if: steps.reuse.outputs.id
         run: echo "[$CHECKPOINT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ steps.reuse.outputs.run }}/artifacts/${{ steps.reuse.outputs.id }})" >> "$GITHUB_STEP_SUMMARY"
+      - name: Refresh active checkpoints with less than a week remaining
+        if: steps.reuse.outputs.renew == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.reuse.outputs.run }}
+          artifact-ids: ${{ steps.reuse.outputs.id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/renew
       - name: Prepare host
         if: "!steps.reuse.outputs.id"
         run: |
@@ -163,6 +176,36 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-${{ inputs.fingerprint }}-
           restore-keys: ccache-noble-ng-v2-${{ inputs.stage }}-${{ inputs.variant }}-
+      - name: Find Rust independently of libdovi
+        if: inputs.stage == 'runtime' && !steps.reuse.outputs.id
+        id: rust
+        env:
+          STAGE: rust
+          CHECKPOINT: t5-rust-${{ inputs.rust_key }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/p3i-lookup.sh
+      - name: Download Rust and Cargo
+        if: steps.rust.outputs.id
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.rust.outputs.run }}
+          artifact-ids: ${{ steps.rust.outputs.id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/rust
+      - name: Build or restore Rust and compile an ARM probe
+        if: inputs.stage == 'runtime' && !steps.reuse.outputs.id
+        run: bash tools/p3i-rust.sh ${{ steps.rust.outputs.id && 'restore' || 'build' }}
+      - name: Preserve the verified Rust toolchain separately
+        if: inputs.stage == 'runtime' && !steps.reuse.outputs.id && (!steps.rust.outputs.id || steps.rust.outputs.renew == 'true')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t5-rust-${{ inputs.rust_key }}
+          path: ${{ runner.temp }}/${{ steps.rust.outputs.id && 'rust/' || '' }}rust.tar.zst
+          retention-days: 90
+          compression-level: 0
+          if-no-files-found: error
       - name: Build and verify
         id: compile
         if: "!steps.reuse.outputs.id"
@@ -199,11 +242,11 @@ jobs:
             -cf - build.CoreELEC-* | zstd -T2 -2 -o "$RUNNER_TEMP/tree.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: publish
-        if: "!steps.reuse.outputs.id && inputs.stage != 'firmware' && inputs.stage != 'cec'"
+        if: "(!steps.reuse.outputs.id || steps.reuse.outputs.renew == 'true') && inputs.stage != 'firmware' && inputs.stage != 'cec'"
         with:
           name: ${{ env.CHECKPOINT }}
-          path: ${{ runner.temp }}/tree.tar.zst
-          retention-days: 5
+          path: ${{ runner.temp }}/${{ steps.reuse.outputs.renew == 'true' && 'renew/' || '' }}tree.tar.zst
+          retention-days: ${{ contains(fromJSON('["host","sdk","llvm","runtime"]'), inputs.stage) && 90 || 30 }}
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

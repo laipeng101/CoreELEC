@@ -97,7 +97,8 @@ jobs:
           esac
           CHECKPOINT="inputs-$scope-$(jq -er --arg stage "$scope" '.[$stage]' <<< "$KEYS")-$TRANSPORT"
           if [[ $scope == firmware ]]; then
-            export EXACT_CHECKPOINT="inputs-firmware-$(jq -er '.firmware_exact' <<< "$KEYS")-$TRANSPORT"
+            EXACT_CHECKPOINT="inputs-firmware-$(jq -er '.firmware_exact' <<< "$KEYS")-$TRANSPORT"
+            export EXACT_CHECKPOINT
           fi
           echo "name=$CHECKPOINT" >> "$GITHUB_OUTPUT"
           export CHECKPOINT

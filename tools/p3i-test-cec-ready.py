@@ -22,7 +22,8 @@ standby = source[source.index("void CPeripheralCecAdapter::ProcessStandbyDevices
 assert standby.index("DiscardQueuedKeys();") < standby.index("m_bGoingToStandby = true;")
 begin = source.index("void CPeripheralCecAdapter::DiscardQueuedKeys(")
 discard = source[source.index("{", begin):source.index("\n}", begin) + 2]
-begin = source.index("  if (m_discardedPress &&")
+push = source.index("void CPeripheralCecAdapter::PushCecKeypress(const CecButtonPress& key)")
+begin = source.index("  if (m_discardedPress &&", push)
 release = source[begin:source.index("  // avoid the queue", begin)]
 program = r"""
 #include <algorithm>

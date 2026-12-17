@@ -161,7 +161,26 @@ Retire pending work on route changes and ignore stale I/O completions.
  
 --- a/src/libcec/devices/CECBusDevice.cpp
 +++ b/src/libcec/devices/CECBusDevice.cpp
-@@ -1141,6 +1141,11 @@
+@@ -1045,8 +1045,17 @@
+ 
+ bool CCECBusDevice::ActivateSource(uint64_t iDelay /* = 0 */)
+ {
++  MarkBusy();
++  // Publish pending intent before active/ON and before waiting on an AVR.
++  // Ordinary remote input that only marks the source active is unaffected.
++  if (!CCECCommandHandler::HasSpecificHandler(m_handler->GetVendorId()))
++  {
++    CLockObject lock(m_handler->m_mutex);
++    ++m_handler->m_sourceGeneration;
++    m_handler->m_iActiveSourcePending = 0;
++    m_handler->m_sourceUnconfirmed = true;
++  }
+   MarkAsActiveSource();
+-  MarkBusy();
+   bool bReturn(true);
+   if (iDelay == 0)
+   {
+@@ -1141,6 +1150,11 @@
        bWasDeactivated = true;
      }
      m_bActiveSource = false;
@@ -173,7 +192,7 @@ Retire pending work on route changes and ignore stale I/O completions.
    }
  
    if (bWasDeactivated)
-@@ -1156,6 +1161,8 @@
+@@ -1156,6 +1170,8 @@
  bool CCECBusDevice::TransmitActiveSource(bool bIsReply)
  {
    bool bSendActiveSource(false);
@@ -182,7 +201,7 @@ Retire pending work on route changes and ignore stale I/O completions.
    uint16_t iPhysicalAddress(CEC_INVALID_PHYSICAL_ADDRESS);
  
    {
-@@ -1173,6 +1180,14 @@
+@@ -1173,6 +1189,14 @@
      else if (m_bActiveSource)
      {
        LIB_CEC->AddLog(CEC_LOG_NOTICE, "<< %s (%X) -> broadcast (F): active source (%4x)", GetLogicalAddressName(), m_iLogicalAddress, m_iPhysicalAddress);
@@ -197,7 +216,7 @@ Retire pending work on route changes and ignore stale I/O completions.
        bSendActiveSource = true;
      }
      else
-@@ -1182,9 +1197,14 @@
+@@ -1182,9 +1206,14 @@
    bool bActiveSourceSent(false);
    if (bSendActiveSource)
    {
@@ -213,17 +232,21 @@ Retire pending work on route changes and ignore stale I/O completions.
      MarkReady();
    }
  
-@@ -1345,6 +1365,14 @@
+@@ -1345,6 +1374,18 @@
  
    LIB_CEC->AddLog(CEC_LOG_NOTICE, "<< putting '%s' (%X) in standby mode", GetLogicalAddressName(), m_iLogicalAddress);
    MarkBusy();
 +  // Standby need not be echoed by the TV. Invalidate a cached ON before
 +  // transmitting so a fresh report during the write always wins.
-+  if (m_iLogicalAddress == CECDEVICE_TV && !CCECCommandHandler::HasSpecificHandler(m_handler->GetVendorId()))
++  if (m_iLogicalAddress == CECDEVICE_TV || m_iLogicalAddress == CECDEVICE_BROADCAST)
 +  {
-+    CLockObject lock(m_mutex);
-+    if (m_powerStatus == CEC_POWER_STATUS_ON)
-+      m_powerStatus = CEC_POWER_STATUS_UNKNOWN;
++    CCECBusDevice* tv = m_processor->GetDevice(CECDEVICE_TV);
++    if (tv)
++    {
++      CLockObject lock(tv->m_mutex);
++      if (!CCECCommandHandler::HasSpecificHandler(tv->m_vendor) && tv->m_powerStatus == CEC_POWER_STATUS_ON)
++        tv->m_powerStatus = CEC_POWER_STATUS_UNKNOWN;
++    }
 +  }
    bool bReturn = m_handler->TransmitStandby(initiator, m_iLogicalAddress);
    MarkReady();

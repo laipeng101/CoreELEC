@@ -13,10 +13,13 @@ start = source.index("  if (command->initiator == CECDEVICE_TV)", source.index("
 callback = source[start:source.index("  if (adapter->m_bIsReady)", start)]
 begin = source.index("  {\n    std::unique_lock<CCriticalSection> inputLock(")
 ready = source[begin:source.index("  return true;", begin)].replace("std::chrono::steady_clock::now()", "elapsed")
-begin = source.index("    if (m_deferTvQueries && m_adapter->m_tvResponsive)")
+begin = source.index("    if (m_deferTvQueries)", source.index("void CPeripheralCecAdapterUpdateThread::Process("))
 resume = source[begin:source.index("    // update received", begin)]
 begin = source.index("  const auto address = m_lastActivated.load();")
 persist = source[begin:source.index("  UnregisterDevice();", begin)]
+assert source.index("m_lastActivated = CECDEVICE_UNKNOWN;") < source.index("m_cecAdapter = CECInitialise(")
+standby = source[source.index("void CPeripheralCecAdapter::ProcessStandbyDevices("):]
+assert standby.index("m_buttonQueue.clear();") < standby.index("m_bGoingToStandby = true;")
 program = r"""
 #include <algorithm>
 #include <atomic>
@@ -140,6 +143,11 @@ int main() {
   stuck.resume();
   assert(!stuck.device.m_bIsReady && !stuck.audio && !stuck.language);
   Command select{0,15,0x86,{2,{32,0}}};
+  Command off{0,15,0x36,{0,{}}};
+  receive(&stuck.device, &select);
+  receive(&stuck.device, &off);
+  stuck.resume();
+  assert(!stuck.device.m_bIsReady && !stuck.audio && !stuck.language);
   receive(&stuck.device, &select);
   stuck.resume();
   stuck.resume();

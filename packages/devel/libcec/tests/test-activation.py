@@ -100,8 +100,8 @@ struct CCECBusDevice : Endpoint {
   cec_logical_address m_iLogicalAddress = CECDEVICE_RECORDINGDEVICE1;
   uint16_t m_iPhysicalAddress = 0x2000;
   cec_power_status m_powerStatus = CEC_POWER_STATUS_ON;
-  cec_vendor_id vendor = static_cast<cec_vendor_id>(0x00ec0a);
-  cec_vendor_id GetCurrentVendorId() { return vendor; }
+  cec_vendor_id m_vendor = static_cast<cec_vendor_id>(0x00ec0a);
+  cec_vendor_id GetCurrentVendorId() { return m_vendor; }
   cec_power_status GetCurrentPowerStatus() { return m_powerStatus; }
   void SetPowerStatus(cec_power_status p) { m_powerStatus = p; }
   cec_bus_device_status GetStatus() { return CEC_DEVICE_STATUS_PRESENT; }
@@ -113,7 +113,14 @@ struct CCECBusDevice : Endpoint {
   cec_logical_address GetLogicalAddress() { return m_iLogicalAddress; }
   void PowerOn(cec_logical_address) { ++wakes; }
   void MarkAsActiveSource() { m_bActiveSource = true; }
-  void ActivateSource() { MarkAsActiveSource(); m_handler->ActivateSource(); }
+  bool GetCurrentConfiguration(libcec_configuration* config) { config->bAutoWakeAVR = 1; return true; }
+  bool IsPresent() { return true; }
+  int avrRequests = 0;
+  void SystemAudioModeRequest() {
+    ++avrRequests;
+    assert(m_handler->ActiveSourcePending());
+  }
+  bool ActivateSource(uint64_t delay = 0);
   CECClientPtr GetClient() { return nullptr; }
   bool HasValidPhysicalAddress() { return m_iPhysicalAddress != CEC_INVALID_PHYSICAL_ADDRESS; }
   void SetActiveSourceSent(bool) {}
@@ -136,7 +143,8 @@ struct Configuration : Endpoint {
     return false;
   }
 };
-""" + body(devices, 'bool CCECBusDevice::Standby(')
+""" + body(devices, 'bool CCECBusDevice::ActivateSource(')
+    + body(devices, 'bool CCECBusDevice::Standby(')
     + body(commands, 'bool CCECCommandHandler::ActivateSource(')
     + body(commands, 'void CCECCommandHandler::ScheduleActivateSource(')
     + body(commands, 'int CCECCommandHandler::HandleSetStreamPath(')
@@ -151,7 +159,7 @@ int main() {
   source.m_handler = &h;
   source.m_processor = h.m_processor = &bus;
   h.m_busDevice = &source;
-  assert(!h.HasSpecificHandler(tv.vendor));
+  assert(!h.HasSpecificHandler(tv.m_vendor));
   assert(h.ActivateSource() && tv.wakes == 0);
 
   // A scheduled first wake must still work, even with a synthetic 0x02.
@@ -237,14 +245,27 @@ int main() {
 
   CCECCommandHandler tvHandler;
   tv.m_handler = &tvHandler;
+  tv.m_processor = &bus;
   tv.m_iLogicalAddress = CECDEVICE_TV;
   assert(tv.Standby(source.m_iLogicalAddress));
   assert(tv.GetCurrentPowerStatus() == CEC_POWER_STATUS_UNKNOWN);
   assert(h.ActivateSource() && tv.wakes == 3);
   tv.SetPowerStatus(CEC_POWER_STATUS_ON);
 
+  assert(source.avrRequests > 0);
+  CCECBusDevice receiver;
+  receiver.m_handler = &tvHandler;
+  receiver.m_processor = &bus;
+  receiver.m_iLogicalAddress = CECDEVICE_AUDIOSYSTEM;
+  assert(receiver.Standby(source.m_iLogicalAddress));
+  assert(tv.GetCurrentPowerStatus() == CEC_POWER_STATUS_ON);
+  receiver.m_iLogicalAddress = CECDEVICE_BROADCAST;
+  assert(receiver.Standby(source.m_iLogicalAddress));
+  assert(tv.GetCurrentPowerStatus() == CEC_POWER_STATUS_UNKNOWN);
+  tv.SetPowerStatus(CEC_POWER_STATUS_ON);
+
   // Vendor-specific handlers keep their wake and settling behavior.
-  tv.vendor = CEC_VENDOR_PHILIPS;
+  tv.m_vendor = CEC_VENDOR_PHILIPS;
   assert(h.ActivateSource() && tv.wakes == 4);
   h.allowed = false;
   assert(!h.ActivateSource());

@@ -23,21 +23,30 @@ traffic and drain settings queued during startup or native configuration.
  } // namespace PERIPHERALS
 --- a/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
 +++ b/xbmc/peripherals/devices/PeripheralCecAdapter.cpp
-@@ -500,6 +500,7 @@
+@@ -494,13 +494,15 @@
+     std::unique_lock<CCriticalSection> lock(m_critSection);
+     m_iExitCode = EXITCODE_QUIT;
+     m_bGoingToStandby = false;
++    // Publish the queue before IsRunning() admits settings changes.
++    m_tvResponsive = false;
++    m_queryThread = new CPeripheralCecAdapterUpdateThread(this, &m_configuration);
+     m_bIsRunning = true;
+     m_bActiveSourceBeforeStandby = false;
+   }
  
    CServiceBroker::GetAnnouncementManager()->AddAnnouncer(this);
  
-+  m_tvResponsive = false;
-   m_queryThread = new CPeripheralCecAdapterUpdateThread(this, &m_configuration);
+-  m_queryThread = new CPeripheralCecAdapterUpdateThread(this, &m_configuration);
    m_queryThread->Create(false);
  
-@@ -932,6 +933,18 @@
+   while (!m_bStop)
+@@ -932,6 +934,26 @@
    CPeripheralCecAdapter* adapter = static_cast<CPeripheralCecAdapter*>(cbParam);
    if (!adapter)
      return;
 +
-+  // Never make synchronous bus calls from the libCEC callback. Remote
-+  // input or a real power report can resume deferred discovery.
++  // Only record evidence here. Discovery runs on the update thread, never
++  // synchronously in the libCEC callback.
 +  if (command->initiator == CECDEVICE_TV)
 +  {
 +    if (command->opcode == CEC_OPCODE_REPORT_POWER_STATUS && command->parameters.size == 1)
@@ -46,11 +55,35 @@ traffic and drain settings queued during startup or native configuration.
 +      adapter->m_tvResponsive = true;
 +    else if (command->opcode == CEC_OPCODE_STANDBY)
 +      adapter->m_tvResponsive = false;
++    else if (command->destination == CECDEVICE_BROADCAST &&
++             ((command->opcode == CEC_OPCODE_SET_STREAM_PATH && command->parameters.size == 2) ||
++              (command->opcode == CEC_OPCODE_ROUTING_CHANGE && command->parameters.size == 4)))
++    {
++      const auto target = command->parameters.size - 2;
++      if (command->parameters[target] != 0xff || command->parameters[target + 1] != 0xff)
++        adapter->m_tvResponsive = true;
++    }
 +  }
  
    if (adapter->m_bIsReady)
    {
-@@ -2009,16 +2022,36 @@
+@@ -1520,12 +1542,9 @@
+   }
+   else if (IsRunning())
+   {
+-    if (m_queryThread->IsRunning())
+-    {
+-      CLog::Log(LOGDEBUG, "{} - sending the updated configuration to libCEC", __FUNCTION__);
+-      SetConfigurationFromSettings();
+-      m_queryThread->UpdateConfiguration(&m_configuration);
+-    }
++    CLog::Log(LOGDEBUG, "{} - sending the updated configuration to libCEC", __FUNCTION__);
++    SetConfigurationFromSettings();
++    m_queryThread->UpdateConfiguration(&m_configuration);
+   }
+   else
+   {
+@@ -2009,16 +2028,36 @@
    cec_logical_address waitFor =
        (bActivateSource) ? CECDEVICE_TV : m_configuration.wakeDevices.primary;
  
@@ -97,7 +130,7 @@ traffic and drain settings queued during startup or native configuration.
  }
  
  void CPeripheralCecAdapterUpdateThread::UpdateMenuLanguage(void)
-@@ -2133,21 +2166,25 @@
+@@ -2133,21 +2172,25 @@
    if (!WaitReady())
      return false;
  
@@ -133,7 +166,7 @@ traffic and drain settings queued during startup or native configuration.
    return true;
  }
  
-@@ -2167,7 +2204,14 @@
+@@ -2167,7 +2210,14 @@
    bool bUpdate(false);
    while (!m_bStop)
    {
@@ -149,7 +182,7 @@ traffic and drain settings queued during startup or native configuration.
        UpdateAudioSystemStatus();
  
      // update received
-@@ -2180,7 +2224,7 @@
+@@ -2180,7 +2230,7 @@
        {
          std::unique_lock<CCriticalSection> lock(m_critSection);
          configuration = m_configuration;
@@ -158,7 +191,7 @@ traffic and drain settings queued during startup or native configuration.
        }
  
        CLog::Log(LOGDEBUG, "{} - updating the configuration", __FUNCTION__);
-@@ -2188,7 +2232,7 @@
+@@ -2188,7 +2238,7 @@
        // display message: config updated / failed to update
        if (!bConfigSet)
          CLog::Log(LOGERROR, "{} - libCEC couldn't set the new configuration", __FUNCTION__);

@@ -9,6 +9,8 @@ source = (Path(sys.argv[1]) / "xbmc/peripherals/devices/PeripheralCecAdapter.cpp
 begin = source.index("bool CPeripheralCecAdapterUpdateThread::WaitReady(")
 method = source[begin:source.index("\n}", begin) + 2]
 method = method.replace("std::chrono::steady_clock::now()", "elapsed")
+start = source.index("  if (command->initiator == CECDEVICE_TV)", source.index("void CPeripheralCecAdapter::CecCommand("))
+callback = source[start:source.index("  if (adapter->m_bIsReady)", start)]
 program = r"""
 #include <cassert>
 #include <chrono>
@@ -29,7 +31,17 @@ struct Event {
 struct Configuration {
   struct {int primary = 0; bool IsEmpty() const {return primary < 0;}} wakeDevices;
 };
+constexpr int CECDEVICE_BROADCAST = 15, CEC_OPCODE_REPORT_POWER_STATUS = 0x90;
+constexpr int CEC_OPCODE_USER_CONTROL_PRESSED = 0x44, CEC_OPCODE_STANDBY = 0x36;
+constexpr int CEC_OPCODE_SET_STREAM_PATH = 0x86, CEC_OPCODE_ROUTING_CHANGE = 0x80;
+struct Params {
+  int size;
+  int data[4];
+  int operator[](int i) const { assert(i >= 0 && i < size); return data[i]; }
+};
+struct Command { int initiator, destination, opcode; Params parameters; };
 struct Adapter {
+  bool m_tvResponsive = false;
   bool m_bStop = false, activate = true;
   Adapter *m_cecAdapter = this;
   int calls = 0;
@@ -51,7 +63,27 @@ struct CPeripheralCecAdapterUpdateThread {
   CPeripheralCecAdapterUpdateThread() {elapsed = 0ms;}
 };
 """ + method + r"""
+void receive(Adapter* adapter, const Command* command) {
+""" + callback + r"""
+}
 int main() {
+  Adapter tv;
+  auto send = [&](Command frame) {
+    receive(&tv, &frame);
+    return tv.m_tvResponsive;
+  };
+  assert(!send({0, 1, 0x90, {1, {2}}}));
+  assert(!send({0, 1, 0x8f, {0, {}}}));
+  assert(!send({5, 15, 0x86, {2, {32, 0}}}));
+  assert(!send({0, 15, 0x86, {1, {32}}}));
+  assert(!send({0, 15, 0x86, {2, {255, 255}}}));
+  assert(send({0, 15, 0x86, {2, {32, 0}}}));
+  assert(!send({0, 15, 0x36, {0, {}}}));
+  assert(send({0, 15, 0x80, {4, {16, 0, 32, 0}}}));
+  assert(!send({0, 1, 0x90, {1, {1}}}));
+  assert(send({0, 1, 0x44, {1, {3}}}));
+  assert(!send({0, 1, 0x90, {1, {2}}}));
+  assert(send({0, 1, 0x90, {1, {0}}}));
   using Worker = CPeripheralCecAdapterUpdateThread;
   Worker stuck;
   assert(stuck.WaitReady() && stuck.m_deferTvQueries && elapsed == 15s);
@@ -80,4 +112,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-x", "c++", "-", "-o", exe],
                    input=program, text=True, check=True)
     subprocess.run([exe], timeout=5, check=True)
-print("CEC startup: persistent 02, normal ON, reset, interruption, AVR, no wake passed")
+print("CEC startup: persistent 02, normal ON, reset, interruption, AVR, no wake and TV recovery passed")

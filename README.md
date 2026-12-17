@@ -33,7 +33,7 @@ explicit wake commands retain their own policies.
 
 If a TV stays in standby-to-on (0x02) for 15 seconds during startup, Kodi
 accepts local input and configuration changes and defers TV discovery until
-a power-on report or TV key arrives. This does not change the TV's report.
+a power-on report, TV key or TV routing command arrives. This does not change the TV's report.
 The Simplified Chinese CEC catalogue ships with Kodi. It keeps the original
 device name for saved settings and uses the installed language pack for
 shared system actions. Deploy the matching Kodi data files with the binary.

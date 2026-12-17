@@ -38,7 +38,8 @@ select_sysroot() {
 link_probe() {
   local tools=$PWD/$build/toolchain/bin out=$RUNNER_TEMP/cec-probe
   diff -qr "$sys/include/libcec" "$pkg/usr/include/libcec"
-  PATH="$tools:$PATH" "$tools"/arm*-libreelec-linux-gnueabihf-g++ \
+  local PATH="$tools:$PATH"
+  "$tools"/arm*-libreelec-linux-gnueabihf-g++ \
     -std=c++17 packages/devel/libcec/tests/arm-link.cpp -lcec -o "$out"
   readelf -h "$out" | grep 'hard-float ABI'
   readelf -d "$out" | grep -F '[libcec.so.8]'

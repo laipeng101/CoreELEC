@@ -19,7 +19,11 @@ begin = source.index("  const auto address = m_lastActivated.load();")
 persist = source[begin:source.index("  UnregisterDevice();", begin)]
 assert source.index("m_lastActivated = CECDEVICE_UNKNOWN;") < source.index("m_cecAdapter = CECInitialise(")
 standby = source[source.index("void CPeripheralCecAdapter::ProcessStandbyDevices("):]
-assert standby.index("m_buttonQueue.clear();") < standby.index("m_bGoingToStandby = true;")
+assert standby.index("DiscardQueuedKeys();") < standby.index("m_bGoingToStandby = true;")
+begin = source.index("void CPeripheralCecAdapter::DiscardQueuedKeys(")
+discard = source[source.index("{", begin):source.index("\n}", begin) + 2]
+begin = source.index("  if (m_discardedPress &&")
+release = source[begin:source.index("  // avoid the queue", begin)]
 program = r"""
 #include <algorithm>
 #include <atomic>
@@ -58,8 +62,16 @@ struct Command { int initiator, destination, opcode; Params parameters; };
 struct Adapter {
   CCriticalSection m_critSection;
   bool m_bIsReady = false, m_inputReady = false;
-  struct Key { std::chrono::milliseconds received; };
+  struct Key { std::chrono::milliseconds received; int iButton = 1; unsigned iDuration = 0; };
   std::vector<Key> m_buttonQueue;
+  struct { int iButtonRepeatRateMs = 0; } m_configuration;
+  int m_discardedPress = 0;
+  void DiscardQueuedKeys(std::chrono::milliseconds cutoff = std::chrono::milliseconds::max())
+""" + discard + r"""
+  void push(Key key) {
+""" + release + r"""
+    m_buttonQueue.push_back(key);
+  }
   int names = 0;
   void GetDeviceOSDName(int) { ++names; }
   bool active = true, confirmed = false, saved = false;
@@ -110,6 +122,16 @@ void receive(Adapter* adapter, const Command* command) {
 """ + callback + r"""
 }
 int main() {
+  Adapter keys;
+  keys.push({1ms, 2, 0});
+  keys.DiscardQueuedKeys();
+  keys.push({125ms, 2, 124});
+  assert(keys.m_buttonQueue.empty());
+  keys.push({200ms, 2, 0});
+  assert(keys.m_buttonQueue.size() == 1);
+  keys.DiscardQueuedKeys();
+  keys.push({250ms, 2, 0});
+  assert(keys.m_buttonQueue.size() == 1 && !keys.m_discardedPress);
   Adapter tv;
   auto send = [&](Command frame) {
     receive(&tv, &frame);
@@ -135,6 +157,7 @@ int main() {
   stuck.m_nextConfiguration.wakeDevices.primary = 5;
   stuck.ready();
   assert(stuck.device.m_inputReady && !stuck.device.m_bIsReady);
+  assert(!stuck.device.m_discardedPress);
   assert(stuck.device.m_buttonQueue.size() == 1 && stuck.device.m_buttonQueue.front().received == 14900ms);
   assert(!stuck.m_bIsUpdating && !stuck.m_bNextConfigurationScheduled && stuck.m_event.signaled);
   assert(stuck.m_configuration.wakeDevices.primary == 5);

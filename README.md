@@ -98,6 +98,9 @@ SONAME or CMake and pkg-config metadata invalidate Kodi. Changes to the
 recipe or toolchain also invalidate the kit and base trees. Keep `cold`
 available for changes to build semantics or ABI outside these checks.
 
+For final packaging the workflow extracts libdovi, Kodi, the pinned add-ons
+and Estuary's unpack dependencies from the verified archive once. Both images
+share that subset. A cold build still uses all source archives.
 New source archives last 30 days. The `sources` profile always queries the servers.
 Jobs pass verified build trees or package files by artifact ID. Reuse requires the same branch, workflow and input fingerprint, with at
 least a day left on an artifact. Host, SDK, LLVM, Rust and libdovi checkpoints last 90 days. Platform, driver and Kodi checkpoints last 30 days. Reusing a checkpoint during its last week renews it when at least a day remains. A libdovi hit bypasses both LLVM and Rust. The standalone `cec` profile bypasses the host and SDK jobs when the kit exists. Run `rust` to verify its separate cache. Compiler object caches are optional.
